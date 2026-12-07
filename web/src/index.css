@@ -1,0 +1,76 @@
+@import "tailwindcss";
+@import "@fontsource-variable/plus-jakarta-sans";
+@import "@fontsource/ibm-plex-mono/400.css";
+@import "@fontsource/ibm-plex-mono/500.css";
+@import "@fontsource/ibm-plex-mono/600.css";
+
+@theme {
+  --font-sans: "Plus Jakarta Sans Variable", ui-sans-serif, system-ui, sans-serif;
+  --font-mono: "IBM Plex Mono", ui-monospace, monospace;
+  /* Superfici: salvia chiara, card bianche */
+  --color-canvas: #d3d8cd;
+  --color-paper: #f1f3ee;
+  --color-paper-2: #e8ebe3;
+  --color-line: #e3e6de;
+  --color-line-strong: #ccd2c6;
+  /* Inchiostri */
+  --color-ink: #191d1a;
+  --color-ink-2: #4b524d;
+  --color-ink-3: #828a84;
+  /* Notte (sidebar, pulsanti principali) e lime (accento) */
+  --color-night: #1d2220;
+  --color-night-2: #2a302d;
+  --color-lime: #b5e05f;
+  --color-lime-2: #9ccd3f;
+  --color-lime-soft: #eef8dc;
+  /* Semantici */
+  --color-leaf: #3c7a25;
+  --color-leaf-2: #2c5d1a;
+  --color-leaf-soft: #e6f2da;
+  --color-moss: #b5e05f;
+  --color-clay: #bd5f2e;
+  --color-clay-soft: #fbeadf;
+  --color-sky: #2c679c;
+  --color-sky-soft: #e3edf7;
+  --color-amber: #9c6a0c;
+  --color-amber-soft: #f8eed3;
+  --color-rust: #b0372b;
+  --color-rust-soft: #fbe4e1;
+  --radius-card: 22px;
+  --shadow-card: 0 1px 2px rgb(25 29 26 / 0.04), 0 4px 16px -8px rgb(25 29 26 / 0.08);
+}
+
+html, body, #root { height: 100%; }
+body {
+  background: var(--color-canvas);
+  color: var(--color-ink);
+  font-family: var(--font-sans);
+  font-size: 14px;
+  -webkit-font-smoothing: antialiased;
+}
+.num { font-variant-numeric: tabular-nums; }
+:focus-visible { outline: 2px solid var(--color-leaf); outline-offset: 2px; }
+.glass { background: rgb(255 255 255 / 0.55); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); border: 1px solid rgb(255 255 255 / 0.7); }
+.hero-bg { background: radial-gradient(120% 140% at 70% 30%, #f4f7ef 0%, #e2e9da 45%, #cfdac6 100%); }
+@keyframes rise { from { transform: translateY(6px); } to { opacity: 1; transform: none; } }
+.rise { animation: rise .35s cubic-bezier(.2,.7,.2,1) both; }
+@media (prefers-reduced-motion: reduce) { .rise { animation: none; } }
+::selection { background: #dcefb8; }
+.scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
+.scroll-thin::-webkit-scrollbar-thumb { background: #c9cfc3; border-radius: 8px; }
+.drop-target { background: var(--color-leaf-soft) !important; box-shadow: inset 0 0 0 2px var(--color-leaf); }
+
+@media print {
+  body { background: white; }
+  .no-print { display: none !important; }
+  .print-only { display: block !important; }
+  .label-sheet { page-break-after: always; }
+}
+.print-only { display: none; }
+
+.label-print { display: none; }
+@media print {
+  body.printing-labels #root { display: none !important; }
+  body.printing-labels .label-print { display: flex; flex-wrap: wrap; gap: 4mm; }
+  @page { margin: 8mm; }
+}

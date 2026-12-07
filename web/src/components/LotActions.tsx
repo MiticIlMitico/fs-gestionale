@@ -1,0 +1,960 @@
+import { useEffect, useMemo, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { Link, useLocation } from 'react-router-dom';
+import { Plus, Trash2, Printer, ArrowRight } from 'lucide-react';
+import { api } from '../lib/api';
+import { useAuth, useDestinations, useLocationName } from '../lib/auth';
+import { useArticles, invalidate } from '../lib/cache';
+import { today, n, eur3, date as fdate, ORIGIN_LABEL, REASON_LABEL } from '../lib/format';
+import { Modal, Button, Field, Input, Select, Textarea, ErrorBox, InfoBox, LotCode, useAction, useToast, Loading, cx } from './ui';
+
+export type Done = (info?: { lots?: { id: number; code: string }[]; op_id?: number; label?: string }) => void;
+
+function useLot(id: number | null) {
+  const [lot, setLot] = useState<any>(null);
+  useEffect(() => {
+    if (id) api(`/lots/${id}`).then(setLot).catch(() => setLot(null));
+  }, [id]);
+  return lot;
+}
+
+const Reasons = ({ value, onChange }: { value: string; onChange: (v: string) => void }) => (
+  <Select value={value} onChange={(e) => onChange(e.target.value)}>
+    <option value="">Causale…</option>
+    {['moria', 'malattia', 'qualita'].map((r) => (
+      <option key={r} value={r}>
+        {REASON_LABEL[r]}
+      </option>
+    ))}
+  </Select>
+);
+
+function PotSelect({ value, onChange, diameter, allowEmpty = true }: { value: any; onChange: (v: string) => void; diameter?: number; allowEmpty?: boolean }) {
+  const { meta } = useAuth();
+  const pots = (meta?.pots ?? []).slice().sort((a, b) => Number(b.diameter === diameter) - Number(a.diameter === diameter) || a.diameter - b.diameter);
+  return (
+    <Select value={value ?? ''} onChange={(e) => onChange(e.target.value)}>
+      {allowEmpty && <option value="">— nessuno —</option>}
+      {pots.map((p) => (
+        <option key={p.id} value={p.id}>
+          {p.description}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+function DestSelect({ site, value, onChange, label = 'Posizione' }: { site?: string; value: any; onChange: (v: string) => void; label?: string }) {
+  const dests = useDestinations(site);
+  return (
+    <Select value={value ?? ''} onChange={(e) => onChange(e.target.value)} aria-label={label}>
+      <option value="">Scegli…</option>
+      {dests.map((d) => (
+        <option key={d.id} value={d.id}>
+          {d.code} · {d.type}
+        </option>
+      ))}
+    </Select>
+  );
+}
+
+function OperatorDate({ date, setDate, operator, setOperator }: any) {
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="Data" hint="Modificabile per registrare un'operazione già avvenuta">
+        <Input type="date" value={date} max={today()} onChange={(e) => setDate(e.target.value)} />
+      </Field>
+      <Field label="Operatore" hint="Chi ha lavorato fisicamente le piante">
+        <Input value={operator} onChange={(e) => setOperator(e.target.value)} />
+      </Field>
+    </div>
+  );
+}
+
+// ------------------------------------------------------------ Spostamento
+
+export interface MoveItem {
+  lot_id: number;
+  code: string;
+  article_code: string;
+  from_location_id: number;
+  pcs: number;
+  site_code: string;
+}
+
+export function MoveModal({ items, toLocationId, onClose, onDone }: { items: MoveItem[]; toLocationId?: number | null; onClose: () => void; onDone: Done }) {
+  const { user, meta, can } = useAuth();
+  const locName = useLocationName();
+  const toast = useToast();
+  const site = items[0]?.site_code;
+  const target = meta?.locations.find((l) => l.id === toLocationId);
+  const sectors = toLocationId ? meta?.locations.filter((l) => l.parent_id === toLocationId && !l.archived) ?? [] : [];
+  const [to, setTo] = useState<string>(target && !sectors.length ? String(target.id) : '');
+  const [rows, setRows] = useState(items.map((i) => ({ ...i, qty: String(i.pcs), scrap: '', reason: '' })));
+  const [date, setDate] = useState(today());
+  const [operator, setOperator] = useState(user?.full_name ?? '');
+  const [notes, setNotes] = useState('');
+  const { busy, error, run } = useAction();
+
+  const submit = () =>
+    run(async () => {
+      const r: any = await api('/ops/move', {
+        body: {
+          date, operator, notes,
+          moves: rows.filter((r) => Number(r.qty || 0) > 0 || Number(r.scrap || 0) > 0).map((r) => ({ lot_id: r.lot_id, from_location_id: r.from_location_id, to_location_id: Number(to), qty: Number(r.qty || 0), scrap_qty: Number(r.scrap || 0), scrap_reason: r.reason || undefined })),
+        },
+      });
+      const label = `${rows.length} lott${rows.length === 1 ? 'o' : 'i'} → ${locName(Number(to))}`;
+      toast(`Spostamento registrato: ${label}`);
+      onDone({ op_id: r?.op_id, label });
+    });
+
+  return (
+    <Modal
+      title="Completa spostamento"
+      sub={`Nella sede ${site}. Solo alla conferma nasce il movimento: se annulli non cambia nulla.`}
+      onClose={onClose}
+      width="max-w-2xl"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant="primary" loading={busy} disabled={!to} onClick={submit}>Conferma spostamento</Button>
+        </>
+      }
+    >
+      <div className="space-y-4">
+        <Field label="Verso" hint={sectors.length ? "L'area è divisa in settori: scegli il settore" : 'Serra o terrazza di arrivo, nella stessa sede. Per l\'altra sede usa Trasferisci.'}>
+          {sectors.length ? (
+            <Select value={to} onChange={(e) => setTo(e.target.value)}>
+              <option value="">Scegli il settore…</option>
+              {sectors.map((s) => (
+                <option key={s.id} value={s.id}>{locName(s.id)}</option>
+              ))}
+            </Select>
+          ) : (
+            <DestSelect site={site} value={to} onChange={setTo} />
+          )}
+        </Field>
+        <div className="overflow-hidden rounded-2xl border border-line bg-white">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="bg-paper text-left text-[11px] uppercase tracking-wider text-ink-3">
+                <th className="px-3 py-2">Lotto</th>
+                <th className="px-3 py-2">Da</th>
+                <th className="px-3 py-2 w-24">Pezzi</th>
+                {can('scarta') && <th className="px-3 py-2 w-64">Morte o scartate</th>}
+              </tr>
+            </thead>
+            <tbody>
+              {rows.map((r, i) => (
+                <tr key={r.lot_id + '-' + r.from_location_id} className="border-t border-line">
+                  <td className="px-3 py-2">
+                    <LotCode code={r.code} size="sm" />
+                    <div className="text-[12px] text-ink-3">{r.article_code}</div>
+                  </td>
+                  <td className="px-3 py-2 text-[13px]">
+                    {locName(r.from_location_id)}
+                    <div className="text-[12px] text-ink-3">presenti {n(r.pcs)}</div>
+                  </td>
+                  <td className="px-3 py-2">
+                    <Input type="number" min={0} max={r.pcs} value={r.qty} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} aria-label="Pezzi da spostare" />
+                  </td>
+                  {can('scarta') && (
+                    <td className="px-3 py-2">
+                      <div className="flex gap-1">
+                        <Input type="number" min={0} className="w-20" placeholder="0" value={r.scrap} onChange={(e) => setRows(rows.map((x, j) => (j === i ? { ...x, scrap: e.target.value } : x)))} aria-label="Piante morte" />
+                        {Number(r.scrap) > 0 && <Reasons value={r.reason} onChange={(v) => setRows(rows.map((x, j) => (j === i ? { ...x, reason: v } : x)))} />}
+                      </div>
+                    </td>
+                  )}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-[12px] text-ink-3">Le piante morte escono come movimento di scarto separato, collegato allo spostamento: si spostano solo quelle vive.</p>
+        <OperatorDate date={date} setDate={setDate} operator={operator} setOperator={setOperator} />
+        <Field label="Note"><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+        <ErrorBox>{error}</ErrorBox>
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ Prenotazioni nelle trasformazioni
+
+function ReservationChoices({ lot, taken, childCount, value, onChange }: { lot: any; taken: number; childCount: number; value: Record<number, string>; onChange: (v: Record<number, string>) => void }) {
+  const active = (lot?.reservations ?? []).filter((r: any) => r.status === 'attiva');
+  if (!active.length) return null;
+  const total = taken >= lot.stock;
+  return (
+    <div className="rounded-2xl border border-line bg-white p-3">
+      <div className="mb-2 text-[13px] font-medium">Prenotazioni attive di {lot.short_code}</div>
+      {total ? (
+        <p className="text-[13px] text-ink-2">Rinvaso totale: le prenotazioni passano al figlio, perché il cliente aspetta quelle piante.</p>
+      ) : (
+        <p className="mb-2 text-[13px] text-ink-2">Rinvaso parziale: scegli per ogni prenotazione se resta sul padre o passa al figlio.</p>
+      )}
+      <ul className="space-y-1.5">
+        {active.map((r: any) => (
+          <li key={r.id} className="flex items-center justify-between gap-2 text-[13px]">
+            <span>
+              <b>{r.customer}</b> · {n(r.qty)} pz · consegna {fdate(r.delivery_date)}
+            </span>
+            {!total && (
+              <Select className="w-44" value={value[r.id] ?? 'parent'} onChange={(e) => onChange({ ...value, [r.id]: e.target.value })}>
+                <option value="parent">Resta sul padre</option>
+                {Array.from({ length: childCount }, (_, i) => (
+                  <option key={i} value={i}>
+                    Passa al figlio {childCount > 1 ? i + 1 : ''}
+                  </option>
+                ))}
+              </Select>
+            )}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
+const resPayload = (v: Record<number, string>) => Object.entries(v).map(([id, t]) => ({ id: Number(id), target: t === 'parent' ? 'parent' : Number(t) }));
+
+// ------------------------------------------------------------ Rinvaso
+
+export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: number; fromLocationId?: number | null; onClose: () => void; onDone: Done }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const lot = useLot(lotId);
+  const articles = useArticles();
+  const locName = useLocationName();
+  const [extraParents, setExtraParents] = useState<{ lot: any; qty: string }[]>([]);
+  const [taken, setTaken] = useState('');
+  const [from, setFrom] = useState<string>(fromLocationId ? String(fromLocationId) : '');
+  const [children, setChildren] = useState<{ article_code: string; qty: string; pot: string; pots: string; location: string }[]>([]);
+  const [scrap, setScrap] = useState('');
+  const [reason, setReason] = useState('');
+  const [date, setDate] = useState(today());
+  const [operator, setOperator] = useState(user?.full_name ?? '');
+  const [notes, setNotes] = useState('');
+  const [res, setRes] = useState<Record<number, string>>({});
+  const [preview, setPreview] = useState<string[]>([]);
+  const [addCode, setAddCode] = useState('');
+  const [created, setCreated] = useState<any[] | null>(null);
+  const { busy, error, setError, run } = useAction();
+
+  useEffect(() => {
+    if (!lot || !articles) return;
+    const here = fromLocationId ? lot.positions.find((p: any) => p.location_id === fromLocationId)?.qty : lot.stock;
+    setTaken(String(here ?? lot.stock));
+    const next = lot.article?.next_article ?? lot.article_code;
+    const dia = articles.find((a) => a.code === next)?.diameter;
+    const pot = defaultPot(dia);
+    setChildren([{ article_code: next, qty: String(here ?? lot.stock), pot, pots: '', location: String(fromLocationId ?? lot.positions[0]?.location_id ?? '') }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lot, articles]);
+  const { meta } = useAuth();
+  function defaultPot(dia?: number) {
+    const p = meta?.pots.find((x) => x.diameter === dia && x.warehouse_code === 'vasi');
+    return p ? String(p.id) : '';
+  }
+
+  const multi = extraParents.length > 0;
+  const takenTotal = Number(taken || 0) + extraParents.reduce((s, p) => s + Number(p.qty || 0), 0);
+  const placed = children.reduce((s, c) => s + Number(c.qty || 0), 0);
+  const balance = takenTotal - placed - Number(scrap || 0);
+  const [childTouched, setChildTouched] = useState(false);
+  // Con un solo figlio i pezzi seguono "prelevati − scarti" finché l'utente non li cambia a mano.
+  useEffect(() => {
+    if (childTouched || children.length !== 1) return;
+    const want = String(Math.max(0, takenTotal - Number(scrap || 0)));
+    if (children[0].qty !== want) setChildren([{ ...children[0], qty: want }]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [takenTotal, scrap, children.length, childTouched]);
+
+  useEffect(() => {
+    if (!lot) return;
+    const q = multi ? { kind: 'root', site: lot.site_code, date } : { kind: 'child', parent_id: lot.id, count: children.length };
+    api<string[]>('/lots/code-preview', { query: q }).then(setPreview).catch(() => setPreview([]));
+  }, [lot, multi, children.length, date]);
+
+  const variety = lot?.variety_code;
+  const sameVariety = (articles ?? []).filter((a) => a.variety_code === variety && a.status === 'attivo');
+
+  const addParent = () =>
+    run(async () => {
+      const found = await api<any[]>('/lots/search', { query: { q: addCode } });
+      const cand = found.find((f) => f.status === 'aperto' && f.id !== lot.id && !extraParents.some((p) => p.lot.id === f.id));
+      if (!cand) throw new Error('Nessun lotto aperto trovato con questo codice');
+      const detail = await api(`/lots/${cand.id}`);
+      if (detail.variety_code !== variety) throw new Error(`Il lotto ${detail.code} non è della varietà ${variety}`);
+      if (detail.site_code !== lot.site_code) throw new Error('Il lotto è in un\'altra sede');
+      setExtraParents([...extraParents, { lot: detail, qty: String(detail.stock) }]);
+      setChildren(children.slice(0, 1));
+      setAddCode('');
+    });
+
+  const submit = () =>
+    run(async () => {
+      if (balance !== 0) throw new Error(`La trasformazione non quadra: prelevati ${takenTotal}, figli ${placed} + scarti ${Number(scrap || 0)}`);
+      const r = await api('/ops/repot', {
+        body: {
+          parents: [{ lot_id: lot.id, qty: Number(taken), from_location_id: from ? Number(from) : null }, ...extraParents.map((p) => ({ lot_id: p.lot.id, qty: Number(p.qty) }))],
+          children: children.map((c) => ({ article_code: c.article_code, qty: Number(c.qty), pot_material_id: c.pot ? Number(c.pot) : null, pots_used: c.pots === '' ? null : Number(c.pots), location_id: Number(c.location) })),
+          scrap_qty: Number(scrap || 0), scrap_reason: reason || undefined, date, operator, notes, reservations: resPayload(res),
+        },
+      });
+      invalidate('/articles');
+      toast(`Rinvaso registrato: nato ${r.lots.map((l: any) => l.code).join(', ')}`);
+      setCreated(r.lots);
+    });
+
+  if (created) return <PrintAfter lots={created} onClose={() => onDone({ lots: created })} title="Rinvaso registrato" />;
+
+  return (
+    <Modal
+      title="Rinvasa"
+      sub={lot ? <>Lotto <LotCode code={lot.code} size="sm" /> · {lot.article_code} · giacenza {n(lot.stock)} pz</> : null}
+      onClose={onClose}
+      width="max-w-3xl"
+      footer={
+        <>
+          <span className={cx('mr-auto w-full text-[13px] num sm:w-auto', balance === 0 ? 'text-leaf' : 'text-rust')}>
+            Prelevati {n(takenTotal)} = figli {n(placed)} + scarti {n(Number(scrap || 0))} {balance === 0 ? '✓' : `(differenza ${balance})`}
+          </span>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant="primary" loading={busy} disabled={!lot || balance !== 0} onClick={submit}>Conferma rinvaso</Button>
+        </>
+      }
+    >
+      {!lot || !articles ? (
+        <Loading />
+      ) : (
+        <div className="space-y-4">
+          <section>
+            <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-ink-3">Padre</h3>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <Field label="Pezzi prelevati">
+                <Input type="number" min={1} value={taken} onChange={(e) => setTaken(e.target.value)} />
+              </Field>
+              <Field label="Dalla posizione" className="sm:col-span-2">
+                <Select value={from} onChange={(e) => setFrom(e.target.value)}>
+                  <option value="">Automatico (dalle posizioni più piene)</option>
+                  {lot.positions.map((p: any) => (
+                    <option key={p.location_id} value={p.location_id}>
+                      {p.code} · {n(p.qty)} pz
+                    </option>
+                  ))}
+                </Select>
+              </Field>
+            </div>
+            {extraParents.map((p, i) => (
+              <div key={p.lot.id} className="mt-2 flex items-end gap-3 rounded-2xl bg-white p-2.5 ring-1 ring-line">
+                <div className="flex-1 text-sm">
+                  <LotCode code={p.lot.code} size="sm" /> · {p.lot.article_code} · {n(p.lot.stock)} pz
+                </div>
+                <Field label="Pezzi">
+                  <Input type="number" className="w-24" value={p.qty} onChange={(e) => setExtraParents(extraParents.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x)))} />
+                </Field>
+                <Button variant="ghost" size="sm" onClick={() => setExtraParents(extraParents.filter((_, j) => j !== i))} aria-label="Togli padre">
+                  <Trash2 size={15} />
+                </Button>
+              </div>
+            ))}
+            <div className="mt-2 flex flex-col gap-2 sm:flex-row sm:items-end">
+              <Field label="Aggiungi un altro lotto padre della stessa varietà (es. vasi di colore diverso)" className="flex-1">
+                <Input placeholder="Codice o ultime cifre, es. 034-A" value={addCode} onChange={(e) => setAddCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && addCode.trim()) { e.preventDefault(); addParent(); } }} />
+              </Field>
+              <Button onClick={addParent} disabled={!addCode.trim()} icon={<Plus size={15} />}>Aggiungi</Button>
+            </div>
+            {multi && <InfoBox>Con più padri nasce un solo figlio con un codice radice nuovo (R7).</InfoBox>}
+          </section>
+
+          <section>
+            <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-ink-3">Figli</h3>
+            <div className="space-y-2">
+              {children.map((c, i) => (
+                <div key={i} className="grid grid-cols-2 items-start gap-2 rounded-2xl bg-white p-3 ring-1 ring-line sm:grid-cols-12 sm:items-end">
+                  <div className="col-span-2 flex items-center justify-between gap-2 text-[13px] sm:col-span-12">
+                    <span>
+                      Nuovo lotto: {preview[i] ? <LotCode code={preview[i]} size="sm" /> : '…'} <span className="text-ink-3">(anteprima)</span>
+                    </span>
+                    {children.length > 1 && (
+                      <Button variant="ghost" size="sm" onClick={() => setChildren(children.filter((_, j) => j !== i))} aria-label="Togli figlio">
+                        <Trash2 size={15} />
+                      </Button>
+                    )}
+                  </div>
+                  <Field label="Articolo di destinazione" className="col-span-2 sm:col-span-4">
+                    <Select value={c.article_code} onChange={(e) => setChildren(children.map((x, j) => (j === i ? { ...x, article_code: e.target.value, pot: defaultPot(articles.find((a) => a.code === e.target.value)?.diameter) } : x)))}>
+                      {sameVariety.map((a) => (
+                        <option key={a.code} value={a.code}>
+                          {a.code}{a.code === lot.article?.next_article ? ' (proposto)' : ''}
+                        </option>
+                      ))}
+                    </Select>
+                  </Field>
+                  <Field label="Pezzi rinvasati" className="col-span-1 sm:col-span-2">
+                    <Input type="number" min={1} value={c.qty} onChange={(e) => { setChildTouched(true); setChildren(children.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x))); }} />
+                  </Field>
+                  <Field label="Tipo vaso usato" className="col-span-2 sm:col-span-3">
+                    <PotSelect value={c.pot} diameter={articles.find((a) => a.code === c.article_code)?.diameter} onChange={(v) => setChildren(children.map((x, j) => (j === i ? { ...x, pot: v } : x)))} />
+                  </Field>
+                  <Field label="Vasi usati" className="col-span-1 row-start-3 col-start-2 sm:col-span-3 sm:row-auto sm:col-auto" hint="Proposto: 1 per pianta">
+                    <Input type="number" min={0} placeholder={c.qty} value={c.pots} onChange={(e) => setChildren(children.map((x, j) => (j === i ? { ...x, pots: e.target.value } : x)))} />
+                  </Field>
+                  <Field label="Posizione del figlio" className="col-span-2 sm:col-span-12">
+                    <DestSelect site={lot.site_code} value={c.location} onChange={(v) => setChildren(children.map((x, j) => (j === i ? { ...x, location: v } : x)))} />
+                  </Field>
+                </div>
+              ))}
+            </div>
+            {!multi && (
+              <Button
+                className="mt-2"
+                size="sm"
+                icon={<Plus size={14} />}
+                onClick={() => setChildren([...children, { ...children[0], qty: '', pots: '', pot: '' }])}
+              >
+                Altro figlio con vaso diverso<span className="hidden sm:inline">&nbsp;(es. -A grigio, -B rosso)</span>
+              </Button>
+            )}
+          </section>
+
+          <section className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            <Field label="Scarti durante il rinvaso">
+              <Input type="number" min={0} placeholder="0" value={scrap} onChange={(e) => setScrap(e.target.value)} />
+            </Field>
+            <Field label="Causale scarto">
+              <Reasons value={reason} onChange={setReason} />
+            </Field>
+            <div className="col-span-2 self-end pb-2 text-[12px] text-ink-3 sm:col-span-1">Il costo degli scarti resta sulle piante sopravvissute.</div>
+          </section>
+          <ReservationChoices lot={lot} taken={Number(taken)} childCount={children.length} value={res} onChange={setRes} />
+          <OperatorDate date={date} setDate={setDate} operator={operator} setOperator={setOperator} />
+          <Field label="Note"><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          {from && <div className="text-[12px] text-ink-3">Prelievo da {locName(Number(from))}</div>}
+          <ErrorBox>{error}</ErrorBox>
+          {error && <button className="text-[12px] text-ink-3 underline" onClick={() => setError(null)}>Nascondi errore</button>}
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ Trasferimento tra sedi
+
+export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, onDone }: { lotId: number; fromLocationId?: number | null; toLocationId?: number | null; onClose: () => void; onDone: Done }) {
+  const { user, meta, can } = useAuth();
+  const toast = useToast();
+  const lot = useLot(lotId);
+  const articles = useArticles();
+  const locName = useLocationName();
+  const [qty, setQty] = useState('');
+  const [from, setFrom] = useState(fromLocationId ? String(fromLocationId) : '');
+  const [to, setTo] = useState(toLocationId ? String(toLocationId) : '');
+  const [article, setArticle] = useState('');
+  const [pot, setPot] = useState('');
+  const [unitCost, setUnitCost] = useState('');
+  const [costTouched, setCostTouched] = useState(false);
+  const [corrNote, setCorrNote] = useState('');
+  const [scrap, setScrap] = useState('');
+  const [reason, setReason] = useState('');
+  const [date, setDate] = useState(today());
+  const [operator, setOperator] = useState(user?.full_name ?? '');
+  const [notes, setNotes] = useState('');
+  const [res, setRes] = useState<Record<number, string>>({});
+  const [preview, setPreview] = useState('');
+  const [created, setCreated] = useState<any[] | null>(null);
+  const { busy, error, run } = useAction();
+
+  const destLoc = meta?.locations.find((l) => l.id === Number(to));
+  const toSite = destLoc?.site_code ?? meta?.sites.find((s) => s.code !== lot?.site_code)?.code;
+  const sectorsOfTarget = meta?.locations.filter((l) => l.parent_id === Number(toLocationId)) ?? [];
+
+  useEffect(() => {
+    if (!lot) return;
+    const here = fromLocationId ? lot.positions.find((p: any) => p.location_id === fromLocationId)?.qty : lot.stock;
+    setQty(String(here ?? lot.stock));
+    setArticle(lot.article_code);
+    setPot(lot.pot_material_id ? String(lot.pot_material_id) : '');
+    if (sectorsOfTarget.length) setTo('');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lot]);
+  useEffect(() => {
+    if (lot && toSite) api<string[]>('/lots/code-preview', { query: { kind: 'child', parent_id: lot.id, site: toSite } }).then((r) => setPreview(r[0])).catch(() => {});
+  }, [lot, toSite]);
+
+  // Costo unitario che il figlio eredita senza correzioni: le piante morte lasciano il costo alle sopravvissute
+  const q = Number(qty) || 0;
+  const taken = q + Number(scrap || 0);
+  const inheritedUnit = lot?.unit_cost == null || q <= 0 ? lot?.unit_cost ?? null : taken >= lot.stock ? lot.cost / q : (lot.unit_cost * taken) / q;
+  const submit = () =>
+    run(async () => {
+      const corrections: any = { note: corrNote || undefined };
+      if (article !== lot.article_code) corrections.article_code = article;
+      if ((pot || null) !== (lot.pot_material_id ? String(lot.pot_material_id) : null)) corrections.pot_material_id = pot ? Number(pot) : null;
+      if (can('vedi_costi') && costTouched && unitCost !== '' && inheritedUnit != null && Math.abs(Number(unitCost) - inheritedUnit) > 0.0001) corrections.unit_cost = Number(unitCost);
+      const r = await api('/ops/transfer', {
+        body: {
+          lot_id: lot.id, qty: Number(qty), from_location_id: from ? Number(from) : null, to_location_id: Number(to), date, operator, notes,
+          scrap_qty: Number(scrap || 0), scrap_reason: reason || undefined, corrections, reservations: resPayload(res),
+        },
+      });
+      toast(`Trasferimento registrato: nato ${r.lots[0].code}`);
+      setCreated(r.lots);
+    });
+
+  if (created) return <PrintAfter lots={created} onClose={() => onDone({ lots: created })} title="Trasferimento registrato" />;
+  const sameVariety = (articles ?? []).filter((a) => a.variety_code === lot?.variety_code);
+
+  return (
+    <Modal
+      title="Trasferimento tra sedi"
+      sub="Nasce un lotto nuovo nella sede di arrivo. Ogni dato corretto resta nello storico con il valore precedente."
+      onClose={onClose}
+      width="max-w-3xl"
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant="primary" loading={busy} disabled={!lot || !to || !qty} onClick={submit}>Conferma trasferimento</Button>
+        </>
+      }
+    >
+      {!lot || !articles ? (
+        <Loading />
+      ) : (
+        <div className="space-y-4">
+          <div className="flex items-center gap-3 rounded-lg bg-white p-3 ring-1 ring-line">
+            <div>
+              <LotCode code={lot.code} />
+              <div className="text-[12px] text-ink-3">{lot.site_code} · giacenza {n(lot.stock)}</div>
+            </div>
+            <ArrowRight className="text-ink-3" />
+            <div>
+              {preview ? <LotCode code={preview} /> : '…'}
+              <div className="text-[12px] text-ink-3">{toSite} · anteprima codice</div>
+            </div>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Pezzi trasferiti">
+              <Input type="number" value={qty} onChange={(e) => setQty(e.target.value)} />
+            </Field>
+            <Field label="Da">
+              <Select value={from} onChange={(e) => setFrom(e.target.value)}>
+                <option value="">Automatico</option>
+                {lot.positions.map((p: any) => (
+                  <option key={p.location_id} value={p.location_id}>{p.code} · {n(p.qty)}</option>
+                ))}
+              </Select>
+            </Field>
+            <Field label="A (sede di arrivo)">
+              {sectorsOfTarget.length ? (
+                <Select value={to} onChange={(e) => setTo(e.target.value)}>
+                  <option value="">Scegli il settore…</option>
+                  {sectorsOfTarget.map((s) => <option key={s.id} value={s.id}>{locName(s.id)}</option>)}
+                </Select>
+              ) : (
+                <DestSelect site={toSite} value={to} onChange={setTo} />
+              )}
+            </Field>
+          </div>
+          <fieldset className="rounded-2xl border border-line bg-white p-3">
+            <legend className="px-1 text-[12px] font-semibold uppercase tracking-wider text-ink-3">Dati del lotto (correggibili)</legend>
+            <div className="grid grid-cols-2 gap-3">
+              <Field label="Articolo">
+                <Select value={article} onChange={(e) => setArticle(e.target.value)}>
+                  {sameVariety.map((a) => <option key={a.code} value={a.code}>{a.code} · {a.description}</option>)}
+                </Select>
+              </Field>
+              <Field label="Tipo vaso">
+                <PotSelect value={pot} onChange={setPot} />
+              </Field>
+              {can('vedi_costi') && (
+                <Field
+                  label="Costo unitario ereditato (€)"
+                  hint={costTouched
+                    ? `Senza correzioni sarebbe ${eur3(inheritedUnit)}. Il trasporto non si carica sul lotto.`
+                    : `Oggi ${eur3(lot.unit_cost)}${Number(scrap) > 0 ? '; le piante morte lasciano il loro costo alle sopravvissute' : ''}. Il trasporto non si carica sul lotto.`}
+                >
+                  <Input type="number" step="0.0001" value={costTouched ? unitCost : inheritedUnit != null ? inheritedUnit.toFixed(4) : ''} onChange={(e) => { setCostTouched(true); setUnitCost(e.target.value); }} />
+                </Field>
+              )}
+              <Field label="Motivo delle correzioni">
+                <Input value={corrNote} onChange={(e) => setCorrNote(e.target.value)} placeholder="Facoltativo" />
+              </Field>
+            </div>
+            <div className="mt-3 grid grid-cols-3 gap-2 text-[13px] text-ink-2">
+              <div>Origine: <b>{ORIGIN_LABEL[lot.origin]}</b></div>
+              <div>Nato il: <b>{fdate(lot.birth_date)}</b></div>
+              <div>Note ereditate: <b>{lot.notes.length}</b></div>
+            </div>
+          </fieldset>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Piante morte o scartate">
+              <Input type="number" min={0} placeholder="0" value={scrap} onChange={(e) => setScrap(e.target.value)} />
+            </Field>
+            {Number(scrap) > 0 && (
+              <Field label="Causale">
+                <Reasons value={reason} onChange={setReason} />
+              </Field>
+            )}
+          </div>
+          <ReservationChoices lot={lot} taken={Number(qty) + Number(scrap || 0)} childCount={1} value={res} onChange={setRes} />
+          <OperatorDate date={date} setDate={setDate} operator={operator} setOperator={setOperator} />
+          <Field label="Note"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <ErrorBox>{error}</ErrorBox>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ Scarto
+
+export function ScrapModal({ lotId, locationId, onClose, onDone }: { lotId: number; locationId?: number | null; onClose: () => void; onDone: Done }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const lot = useLot(lotId);
+  const [qty, setQty] = useState('');
+  const [causale, setCausale] = useState<'scarto' | 'campione'>('scarto');
+  const [reason, setReason] = useState('');
+  const [loc, setLoc] = useState(locationId ? String(locationId) : '');
+  const [date, setDate] = useState(today());
+  const [operator, setOperator] = useState(user?.full_name ?? '');
+  const [notes, setNotes] = useState('');
+  const { busy, error, run } = useAction();
+  const submit = () =>
+    run(async () => {
+      await api('/ops/unload', { body: { lot_id: lotId, location_id: loc ? Number(loc) : null, qty: Number(qty), causale, reason, date, operator, notes } });
+      toast(causale === 'scarto' ? `Scarto di ${qty} pz registrato` : `Campione di ${qty} pz registrato`);
+      onDone();
+    });
+  return (
+    <Modal
+      title="Scarta"
+      sub={lot ? <><LotCode code={lot.code} size="sm" /> · giacenza {n(lot.stock)} pz</> : null}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant="clay" loading={busy} disabled={!qty || (causale === 'scarto' && !reason)} onClick={submit}>Registra scarico</Button>
+        </>
+      }
+    >
+      {!lot ? <Loading /> : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Tipo">
+              <Select value={causale} onChange={(e) => setCausale(e.target.value as any)}>
+                <option value="scarto">Scarto</option>
+                <option value="campione">Campione / omaggio</option>
+              </Select>
+            </Field>
+            {causale === 'scarto' && (
+              <Field label="Causale"><Reasons value={reason} onChange={setReason} /></Field>
+            )}
+            <Field label="Pezzi"><Input type="number" min={1} autoFocus value={qty} onChange={(e) => setQty(e.target.value)} /></Field>
+            <Field label="Posizione">
+              <Select value={loc} onChange={(e) => setLoc(e.target.value)}>
+                <option value="">Automatico</option>
+                {lot.positions.map((p: any) => <option key={p.location_id} value={p.location_id}>{p.code} · {n(p.qty)}</option>)}
+              </Select>
+            </Field>
+          </div>
+          <OperatorDate date={date} setDate={setDate} operator={operator} setOperator={setOperator} />
+          <Field label="Note"><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <p className="text-[12px] text-ink-3">{causale === 'scarto' ? 'Il costo delle piante scartate resta sulle sopravvissute.' : 'Il campione esce al costo unitario del momento.'}</p>
+          <ErrorBox>{error}</ErrorBox>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ Unione
+
+export function MergeModal({ lotIds, onClose, onDone }: { lotIds: number[]; onClose: () => void; onDone: Done }) {
+  const { user } = useAuth();
+  const toast = useToast();
+  const [lots, setLots] = useState<any[] | null>(null);
+  const [qty, setQty] = useState<Record<number, string>>({});
+  const [location, setLocation] = useState('');
+  const [date, setDate] = useState(today());
+  const [operator, setOperator] = useState(user?.full_name ?? '');
+  const [notes, setNotes] = useState('');
+  const [preview, setPreview] = useState('');
+  const [addCode, setAddCode] = useState('');
+  const [created, setCreated] = useState<any[] | null>(null);
+  const { busy, error, run } = useAction();
+  useEffect(() => {
+    Promise.all(lotIds.map((id) => api(`/lots/${id}`))).then((ls) => {
+      setLots(ls);
+      setQty(Object.fromEntries(ls.map((l) => [l.id, String(l.stock)])));
+      setLocation(String(ls[0]?.positions[0]?.location_id ?? ''));
+    });
+  }, [lotIds]);
+  useEffect(() => {
+    if (lots?.[0]) api<string[]>('/lots/code-preview', { query: { kind: 'root', site: lots[0].site_code, date } }).then((r) => setPreview(r[0]));
+  }, [lots, date]);
+  const problems = useMemo(() => {
+    if (!lots || lots.length < 2) return 'Servono almeno due lotti';
+    if (lots.some((l) => l.article_code !== lots[0].article_code)) return 'Si possono unire solo lotti dello stesso articolo (R6)';
+    if (lots.some((l) => (l.pot_material_id ?? null) !== (lots[0].pot_material_id ?? null))) return 'I lotti hanno tipi di vaso diversi: usa Rinvasa con più padri';
+    if (lots.some((l) => l.site_code !== lots[0].site_code)) return 'I lotti devono essere nella stessa sede';
+    return null;
+  }, [lots]);
+  const add = () =>
+    run(async () => {
+      const found = await api<any[]>('/lots/search', { query: { q: addCode } });
+      const open = found.filter((f) => f.status === 'aperto' && !lots!.some((l) => l.id === f.id));
+      // a parità di ricerca, preferisce i lotti dello stesso articolo e della stessa sede
+      const c = open.find((f) => f.article_code === lots![0].article_code && f.site_code === lots![0].site_code) ?? open[0];
+      if (!c) throw new Error('Nessun lotto aperto trovato con questo codice');
+      const d = await api(`/lots/${c.id}`);
+      setLots([...lots!, d]);
+      setQty({ ...qty, [d.id]: String(d.stock) });
+      setAddCode('');
+    });
+  const submit = () =>
+    run(async () => {
+      const r = await api('/ops/merge', { body: { parents: lots!.map((l) => ({ lot_id: l.id, qty: Number(qty[l.id]) })), location_id: Number(location), date, operator, notes } });
+      toast(`Unione registrata: nato ${r.lots[0].code}`);
+      setCreated(r.lots);
+    });
+  if (created) return <PrintAfter lots={created} onClose={() => onDone({ lots: created })} title="Unione registrata" />;
+  const total = lots?.reduce((s, l) => s + Number(qty[l.id] || 0), 0) ?? 0;
+  return (
+    <Modal
+      title="Unisci lotti"
+      sub="Nasce un nuovo lotto radice con il codice del mese dell'unione: i padri restano collegati con le quantità conferite."
+      onClose={onClose}
+      width="max-w-2xl"
+      footer={
+        <>
+          <span className="mr-auto text-[13px]">Nuovo lotto {preview && <LotCode code={preview} size="sm" />} · {n(total)} pz</span>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant="primary" loading={busy} disabled={!!problems || !location} onClick={submit}>Conferma unione</Button>
+        </>
+      }
+    >
+      {!lots ? <Loading /> : (
+        <div className="space-y-3">
+          {lots.map((l) => (
+            <div key={l.id} className="flex items-center gap-3 rounded-2xl bg-white p-3 ring-1 ring-line">
+              <div className="flex-1 text-sm">
+                <LotCode code={l.code} size="sm" /> · {l.article_code} · {l.pot_desc ?? 'vaso non indicato'}
+                <div className="text-[12px] text-ink-3">giacenza {n(l.stock)}</div>
+              </div>
+              <Input type="number" className="w-24" value={qty[l.id] ?? ''} onChange={(e) => setQty({ ...qty, [l.id]: e.target.value })} aria-label="Pezzi conferiti" />
+              {l.id !== lots[0].id && <Button variant="ghost" size="sm" onClick={() => setLots(lots.filter((x) => x.id !== l.id))} aria-label="Togli dall'unione"><Trash2 size={15} /></Button>}
+            </div>
+          ))}
+          <div className="flex items-end gap-2">
+            <Field label="Aggiungi un lotto" className="flex-1"><Input placeholder="Codice o ultime cifre, es. 2609-012-A" value={addCode} onChange={(e) => setAddCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && addCode.trim()) { e.preventDefault(); add(); } }} /></Field>
+            <Button onClick={add} disabled={!addCode.trim()} icon={<Plus size={15} />}>Aggiungi</Button>
+          </div>
+          {problems && <InfoBox tone="amber">{problems}</InfoBox>}
+          <Field label="Posizione del nuovo lotto"><DestSelect site={lots[0]?.site_code} value={location} onChange={setLocation} /></Field>
+          <OperatorDate date={date} setDate={setDate} operator={operator} setOperator={setOperator} />
+          <Field label="Note"><Input value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          <ErrorBox>{error}</ErrorBox>
+        </div>
+      )}
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ Rettifica inventario
+
+export function AdjustModal({ lotId, locationId, onClose, onDone }: { lotId: number; locationId?: number | null; onClose: () => void; onDone: Done }) {
+  const toast = useToast();
+  const lot = useLot(lotId);
+  const [loc, setLoc] = useState(locationId ? String(locationId) : '');
+  const [counted, setCounted] = useState('');
+  const [date, setDate] = useState(today());
+  const { busy, error, run } = useAction();
+  useEffect(() => {
+    if (lot && !loc && lot.positions[0]) setLoc(String(lot.positions[0].location_id));
+  }, [lot, loc]);
+  const expected = lot?.positions.find((p: any) => String(p.location_id) === loc)?.qty ?? 0;
+  const diff = counted === '' ? null : Number(counted) - expected;
+  const submit = () =>
+    run(async () => {
+      const r = await api('/ops/adjust', { body: { lot_id: lotId, location_id: Number(loc), counted: Number(counted), date } });
+      toast(r.diff === 0 ? 'Conteggio registrato: nessuna differenza' : `Rettifica ${r.diff > 0 ? '+' : ''}${r.diff} pz registrata`);
+      onDone();
+    });
+  return (
+    <Modal
+      title="Rettifica inventario"
+      sub={lot ? <><LotCode code={lot.code} size="sm" /> · {lot.article_code}</> : null}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant="primary" loading={busy} disabled={counted === '' || !loc} onClick={submit}>Registra conteggio</Button>
+        </>
+      }
+    >
+      {!lot ? <Loading /> : (
+        <div className="space-y-3">
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Serra o terrazza" className="col-span-2">
+              <Select value={loc} onChange={(e) => setLoc(e.target.value)}>
+                {lot.positions.map((p: any) => <option key={p.location_id} value={p.location_id}>{p.code}</option>)}
+                <DestOptionsOfSite site={lot.site_code} exclude={lot.positions.map((p: any) => p.location_id)} />
+              </Select>
+            </Field>
+            <Field label="Data del conteggio"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          </div>
+          <div className="grid grid-cols-3 gap-3">
+            <Field label="Giacenza attesa"><Input disabled value={n(expected)} /></Field>
+            <Field label="Pezzi contati"><Input type="number" min={0} autoFocus value={counted} onChange={(e) => setCounted(e.target.value)} /></Field>
+            <Field label="Differenza">
+              <div className={cx('num flex h-9 items-center text-lg font-semibold', diff == null ? 'text-ink-3' : diff < 0 ? 'text-rust' : diff > 0 ? 'text-leaf' : 'text-ink-2')}>{diff == null ? '–' : diff > 0 ? `+${diff}` : diff}</div>
+            </Field>
+          </div>
+          <p className="text-[12px] text-ink-3">La differenza entra come movimento di rettifica con causale "inventario", con nome, data e quantità.</p>
+          <ErrorBox>{error}</ErrorBox>
+        </div>
+      )}
+    </Modal>
+  );
+}
+function DestOptionsOfSite({ site, exclude }: { site: string; exclude: number[] }) {
+  const d = useDestinations(site).filter((x) => !exclude.includes(x.id));
+  return (
+    <optgroup label="Altre posizioni (piante trovate dove non risultavano)">
+      {d.map((x) => <option key={x.id} value={x.id}>{x.code}</option>)}
+    </optgroup>
+  );
+}
+
+// ------------------------------------------------------------ Blocco
+
+export function BlockModal({ lot, onClose, onDone }: { lot: any; onClose: () => void; onDone: Done }) {
+  const toast = useToast();
+  const [reason, setReason] = useState('');
+  const { busy, error, run } = useAction();
+  const blocking = !lot.blocked;
+  const submit = () =>
+    run(async () => {
+      await api(`/lots/${lot.id}/${blocking ? 'block' : 'unblock'}`, { body: { reason } });
+      toast(blocking ? 'Lotto bloccato' : 'Lotto sbloccato');
+      onDone();
+    });
+  return (
+    <Modal
+      title={blocking ? 'Blocca lotto' : 'Sblocca lotto'}
+      sub={<LotCode code={lot.code} size="sm" />}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Annulla</Button>
+          <Button variant={blocking ? 'danger' : 'primary'} loading={busy} disabled={!reason.trim()} onClick={submit}>{blocking ? 'Blocca' : 'Sblocca'}</Button>
+        </>
+      }
+    >
+      <div className="space-y-3">
+        {blocking && <InfoBox tone="amber">Un lotto bloccato non si può vendere, spostare né trasformare.</InfoBox>}
+        <Field label="Motivo (obbligatorio)"><Textarea autoFocus value={reason} onChange={(e) => setReason(e.target.value)} /></Field>
+        <ErrorBox>{error}</ErrorBox>
+      </div>
+    </Modal>
+  );
+}
+
+// ------------------------------------------------------------ Etichette
+
+function LabelCard({ lot }: { lot: any }) {
+  return (
+    <div className="label-sheet flex h-[5cm] w-[10cm] flex-col justify-between border border-ink bg-white p-[3mm] text-black">
+      <div className="font-mono text-[11px]">{lot.site_code}</div>
+      <div className="font-mono text-[30px] font-bold leading-none tracking-tight">{lot.code.replace(/^IT-\d{3}-/, '')}</div>
+      <div>
+        <div className="font-mono text-[13px] font-semibold">{lot.article_code}</div>
+        <div className="text-[12px] leading-tight">{lot.article_desc ?? lot.article?.description}</div>
+      </div>
+      <div className="flex justify-between text-[11px]">
+        <span>Nato il {fdate(lot.birth_date)}</span>
+        <span>{ORIGIN_LABEL[lot.origin]}</span>
+      </div>
+      <div className="font-mono text-[9px] text-neutral-600">{lot.code}</div>
+    </div>
+  );
+}
+
+export function LabelModal({ lotIds, onClose }: { lotIds: number[]; onClose: () => void }) {
+  const [lots, setLots] = useState<any[] | null>(null);
+  const [copies, setCopies] = useState('1');
+  useEffect(() => {
+    Promise.all(lotIds.map((id) => api(`/lots/${id}`))).then(setLots);
+  }, [lotIds]);
+  const print = () => {
+    document.body.classList.add('printing-labels');
+    setTimeout(() => {
+      window.print();
+      document.body.classList.remove('printing-labels');
+    }, 50);
+  };
+  const c = Math.max(1, Math.min(50, Number(copies) || 1));
+  return (
+    <>
+      <Modal
+        title="Stampa etichetta"
+        sub="Codice lotto in grande, articolo, data di nascita e origine. Niente QR o codici a barre."
+        onClose={onClose}
+        footer={
+          <>
+            <Button variant="ghost" onClick={onClose}>Chiudi</Button>
+            <Button variant="primary" icon={<Printer size={16} />} onClick={print} disabled={!lots}>Stampa</Button>
+          </>
+        }
+      >
+        <div className="space-y-3">
+          <Field label="Numero di copie per lotto" className="w-48"><Input type="number" min={1} max={50} value={copies} onChange={(e) => setCopies(e.target.value)} /></Field>
+          <div className="flex flex-wrap gap-3">{lots ? lots.map((l) => <LabelCard key={l.id} lot={l} />) : <Loading />}</div>
+        </div>
+      </Modal>
+      {lots &&
+        createPortal(
+          <div className="label-print">
+            {lots.flatMap((l) => Array.from({ length: c }, (_, i) => <LabelCard key={`${l.id}-${i}`} lot={l} />))}
+          </div>,
+          document.body,
+        )}
+    </>
+  );
+}
+
+/** Dopo una trasformazione: proposta di stampa delle etichette dei figli */
+function PrintAfter({ lots, onClose, title }: { lots: { id: number; code: string }[]; onClose: () => void; title: string }) {
+  const [print, setPrint] = useState(false);
+  const mobile = useLocation().pathname.startsWith('/m');
+  if (print) return <LabelModal lotIds={lots.map((l) => l.id)} onClose={onClose} />;
+  return (
+    <Modal
+      title={title}
+      onClose={onClose}
+      footer={
+        <>
+          <Button variant="ghost" onClick={onClose}>Fatto</Button>
+          <Button variant="primary" icon={<Printer size={16} />} onClick={() => setPrint(true)}>Stampa etichett{lots.length > 1 ? 'e' : 'a'}</Button>
+        </>
+      }
+    >
+      <p className="mb-3 text-sm text-ink-2">Nuov{lots.length > 1 ? 'i lotti' : 'o lotto'}:</p>
+      <ul className="space-y-1">
+        {lots.map((l) => (
+          <li key={l.id}>
+            <Link to={mobile ? `/m/lotto/${l.id}/scheda` : `/lotti/${l.id}`} onClick={mobile ? undefined : onClose} className="group inline-flex items-center gap-2 rounded-xl px-1 hover:bg-paper" title="Apri la scheda del lotto">
+              <LotCode code={l.code} size="lg" />
+              <ArrowRight size={16} className="text-ink-3 transition group-hover:translate-x-0.5 group-hover:text-ink" />
+            </Link>
+          </li>
+        ))}
+      </ul>
+    </Modal>
+  );
+}
+export { PrintAfter };

@@ -1,0 +1,214 @@
+import { DatabaseSync } from 'node:sqlite';
+import fs from 'node:fs';
+import path from 'node:path';
+
+export type DB = DatabaseSync;
+
+const SCHEMA = `
+CREATE TABLE IF NOT EXISTS settings (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+
+CREATE TABLE IF NOT EXISTS profiles (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, is_admin INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS profile_permissions (
+  profile_id INTEGER NOT NULL REFERENCES profiles(id), perm TEXT NOT NULL,
+  PRIMARY KEY (profile_id, perm)
+);
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY, username TEXT NOT NULL UNIQUE, full_name TEXT NOT NULL,
+  password_hash TEXT NOT NULL, profile_id INTEGER NOT NULL REFERENCES profiles(id),
+  active INTEGER NOT NULL DEFAULT 1, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sessions (
+  token TEXT PRIMARY KEY, user_id INTEGER NOT NULL REFERENCES users(id), created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS sites (
+  code TEXT PRIMARY KEY, name TEXT NOT NULL, archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS locations (
+  id INTEGER PRIMARY KEY, site_code TEXT NOT NULL REFERENCES sites(code),
+  parent_id INTEGER REFERENCES locations(id), level TEXT NOT NULL CHECK (level IN ('area','settore')),
+  code TEXT NOT NULL, type TEXT CHECK (type IN ('serra','terrazza')), name TEXT,
+  sqm REAL, archived INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE IF NOT EXISTS varieties (
+  code TEXT PRIMARY KEY, botanical_name TEXT NOT NULL, name_it TEXT NOT NULL,
+  names_json TEXT NOT NULL DEFAULT '{}', family TEXT NOT NULL, usual_origin TEXT,
+  min_temp REAL, exposure TEXT, environment TEXT, notes TEXT,
+  photos_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS articles (
+  code TEXT PRIMARY KEY, variety_code TEXT NOT NULL REFERENCES varieties(code),
+  container TEXT NOT NULL CHECK (container IN ('V','C')), diameter REAL NOT NULL,
+  form_suffix TEXT, pot_shape TEXT, volume_l REAL,
+  description TEXT NOT NULL, descriptions_json TEXT NOT NULL DEFAULT '{}',
+  status TEXT NOT NULL DEFAULT 'attivo',
+  height_min REAL, height_max REAL, plant_form TEXT, plants_per_pot INTEGER,
+  prev_article TEXT, next_article TEXT,
+  pcs_tray INTEGER, pcs_no_tray INTEGER, pcs_cc INTEGER,
+  weight_g REAL, ean TEXT, photo_top TEXT, photo_front TEXT,
+  photos_json TEXT NOT NULL DEFAULT '[]', created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS lot_counters (yymm TEXT PRIMARY KEY, last INTEGER NOT NULL);
+
+CREATE TABLE IF NOT EXISTS operations (
+  id INTEGER PRIMARY KEY, type TEXT NOT NULL, date TEXT NOT NULL, recorded_at TEXT NOT NULL,
+  user_id INTEGER NOT NULL REFERENCES users(id), operator TEXT, document TEXT, customer TEXT,
+  notes TEXT, reversal_of INTEGER REFERENCES operations(id), reversed_by INTEGER REFERENCES operations(id),
+  linked_op INTEGER REFERENCES operations(id), sale_doc_id INTEGER
+);
+
+CREATE TABLE IF NOT EXISTS lots (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, root_code TEXT NOT NULL,
+  article_code TEXT NOT NULL REFERENCES articles(code), site_code TEXT NOT NULL REFERENCES sites(code),
+  origin TEXT NOT NULL CHECK (origin IN ('acquisto','talea','rinvaso','unione','trasferimento')),
+  birth_date TEXT NOT NULL, pot_material_id INTEGER REFERENCES materials(id),
+  supplier TEXT, purchase_doc TEXT, initial_qty INTEGER NOT NULL,
+  derived_from INTEGER REFERENCES lots(id),
+  blocked INTEGER NOT NULL DEFAULT 0, closed INTEGER NOT NULL DEFAULT 0, cancelled INTEGER NOT NULL DEFAULT 0,
+  op_id INTEGER REFERENCES operations(id), created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lots_article ON lots(article_code);
+
+CREATE TABLE IF NOT EXISTS genealogy (
+  id INTEGER PRIMARY KEY, parent_id INTEGER NOT NULL REFERENCES lots(id),
+  child_id INTEGER NOT NULL REFERENCES lots(id), qty INTEGER NOT NULL, op_id INTEGER REFERENCES operations(id)
+);
+
+CREATE TABLE IF NOT EXISTS movements (
+  id INTEGER PRIMARY KEY, op_id INTEGER NOT NULL REFERENCES operations(id),
+  lot_id INTEGER NOT NULL REFERENCES lots(id), location_id INTEGER NOT NULL REFERENCES locations(id),
+  qty INTEGER NOT NULL, kind TEXT NOT NULL CHECK (kind IN ('carico','scarico','trasformazione','spostamento')),
+  causale TEXT NOT NULL, reason TEXT, date TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+  reversal_of INTEGER REFERENCES movements(id)
+);
+CREATE INDEX IF NOT EXISTS mov_lot ON movements(lot_id);
+CREATE INDEX IF NOT EXISTS mov_loc ON movements(location_id);
+CREATE INDEX IF NOT EXISTS mov_op ON movements(op_id);
+
+CREATE TABLE IF NOT EXISTS lot_costs (
+  id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES lots(id), op_id INTEGER REFERENCES operations(id),
+  date TEXT NOT NULL, kind TEXT NOT NULL, amount REAL NOT NULL, note TEXT
+);
+CREATE INDEX IF NOT EXISTS cost_lot ON lot_costs(lot_id);
+
+CREATE TABLE IF NOT EXISTS reservations (
+  id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES lots(id), customer TEXT NOT NULL,
+  qty INTEGER NOT NULL, delivery_date TEXT, status TEXT NOT NULL DEFAULT 'attiva'
+    CHECK (status IN ('attiva','evasa','annullata')),
+  moved_from INTEGER REFERENCES reservations(id),
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id), closed_op_id INTEGER
+);
+CREATE TABLE IF NOT EXISTS forecasts (
+  id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES lots(id), qty INTEGER NOT NULL,
+  period_from TEXT NOT NULL, period_to TEXT, customer_market TEXT, archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS lot_notes (
+  id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES lots(id), text TEXT NOT NULL,
+  photo TEXT, created_at TEXT NOT NULL, user_id INTEGER REFERENCES users(id), inherited_from INTEGER REFERENCES lots(id)
+);
+CREATE TABLE IF NOT EXISTS lot_blocks (
+  id INTEGER PRIMARY KEY, lot_id INTEGER NOT NULL REFERENCES lots(id),
+  blocked_at TEXT NOT NULL, reason TEXT NOT NULL, user_id INTEGER NOT NULL REFERENCES users(id),
+  unblocked_at TEXT, unblock_reason TEXT, unblock_user_id INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS change_log (
+  id INTEGER PRIMARY KEY, table_name TEXT NOT NULL, record_id TEXT NOT NULL, field TEXT NOT NULL,
+  before TEXT, after TEXT, at TEXT NOT NULL, user_id INTEGER REFERENCES users(id), note TEXT
+);
+
+CREATE TABLE IF NOT EXISTS material_warehouses (
+  code TEXT PRIMARY KEY, name TEXT NOT NULL, mode TEXT NOT NULL CHECK (mode IN ('pezzo','registro')),
+  sort INTEGER NOT NULL DEFAULT 100, is_pot INTEGER NOT NULL DEFAULT 0, system INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS materials (
+  id INTEGER PRIMARY KEY, warehouse_code TEXT NOT NULL REFERENCES material_warehouses(code),
+  description TEXT NOT NULL, diameter REAL, color TEXT, unit TEXT NOT NULL DEFAULT 'pz',
+  notes TEXT, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS material_purchases (
+  id INTEGER PRIMARY KEY, date TEXT NOT NULL, supplier TEXT, material_id INTEGER NOT NULL REFERENCES materials(id),
+  qty REAL NOT NULL, unit TEXT NOT NULL, pallets INTEGER, pcs_per_pallet INTEGER,
+  unit_price REAL, total REAL NOT NULL, document TEXT, site_code TEXT REFERENCES sites(code),
+  created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS material_movements (
+  id INTEGER PRIMARY KEY, material_id INTEGER NOT NULL REFERENCES materials(id),
+  site_code TEXT NOT NULL REFERENCES sites(code), qty REAL NOT NULL, causale TEXT NOT NULL,
+  lot_id INTEGER REFERENCES lots(id), purchase_id INTEGER REFERENCES material_purchases(id),
+  op_id INTEGER REFERENCES operations(id), date TEXT NOT NULL, user_id INTEGER REFERENCES users(id), notes TEXT
+);
+
+CREATE TABLE IF NOT EXISTS indirect_costs (
+  id INTEGER PRIMARY KEY, site_code TEXT NOT NULL REFERENCES sites(code), quarter TEXT NOT NULL,
+  voce TEXT NOT NULL, amount REAL NOT NULL, notes TEXT,
+  created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS indirect_allocations (
+  id INTEGER PRIMARY KEY, site_code TEXT NOT NULL, quarter TEXT NOT NULL,
+  lot_id INTEGER NOT NULL REFERENCES lots(id), piece_days REAL NOT NULL, amount REAL NOT NULL,
+  method TEXT NOT NULL, run_at TEXT NOT NULL, user_id INTEGER REFERENCES users(id)
+);
+
+CREATE TABLE IF NOT EXISTS sales_docs (
+  id INTEGER PRIMARY KEY, doc_type TEXT NOT NULL, number TEXT NOT NULL, date TEXT NOT NULL,
+  customer TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'emesso' CHECK (status IN ('emesso','annullato')),
+  op_id INTEGER REFERENCES operations(id), cancel_op_id INTEGER REFERENCES operations(id),
+  created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sales_lines (
+  id INTEGER PRIMARY KEY, doc_id INTEGER NOT NULL REFERENCES sales_docs(id),
+  article_code TEXT NOT NULL REFERENCES articles(code), qty INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS sales_allocations (
+  id INTEGER PRIMARY KEY, line_id INTEGER NOT NULL REFERENCES sales_lines(id),
+  lot_id INTEGER NOT NULL REFERENCES lots(id), location_id INTEGER NOT NULL REFERENCES locations(id), qty INTEGER NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS inventory_counts (
+  id INTEGER PRIMARY KEY, date TEXT NOT NULL, lot_id INTEGER NOT NULL REFERENCES lots(id),
+  location_id INTEGER NOT NULL REFERENCES locations(id), counted INTEGER NOT NULL, expected INTEGER NOT NULL,
+  diff INTEGER NOT NULL, op_id INTEGER REFERENCES operations(id), user_id INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+);
+`;
+
+export function openDb(file: string): DB {
+  if (file !== ':memory:') fs.mkdirSync(path.dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec('PRAGMA foreign_keys = ON;');
+  if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
+  db.exec(SCHEMA);
+  return db;
+}
+
+/** Esegue fn in una transazione IMMEDIATE: un solo scrittore alla volta (R2). */
+export function tx<T>(db: DB, fn: () => T): T {
+  if ((db as any).__inTx) return fn();
+  db.exec('BEGIN IMMEDIATE');
+  (db as any).__inTx = true;
+  try {
+    const r = fn();
+    db.exec('COMMIT');
+    return r;
+  } catch (e) {
+    db.exec('ROLLBACK');
+    throw e;
+  } finally {
+    (db as any).__inTx = false;
+  }
+}
+
+export const all = (db: DB, sql: string, ...p: any[]): any[] => db.prepare(sql).all(...p) as any[];
+export const one = (db: DB, sql: string, ...p: any[]): any => db.prepare(sql).get(...p) as any;
+export const run = (db: DB, sql: string, ...p: any[]) => db.prepare(sql).run(...p);
+export const insert = (db: DB, table: string, row: Record<string, any>): number => {
+  const keys = Object.keys(row).filter((k) => row[k] !== undefined);
+  const sql = `INSERT INTO ${table} (${keys.join(',')}) VALUES (${keys.map(() => '?').join(',')})`;
+  const r = db.prepare(sql).run(...keys.map((k) => normalize(row[k])));
+  return Number(r.lastInsertRowid);
+};
+const normalize = (v: any) => (typeof v === 'boolean' ? (v ? 1 : 0) : v === undefined ? null : v);

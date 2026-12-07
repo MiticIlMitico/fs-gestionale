@@ -1,0 +1,183 @@
+import express, { Request, Response, NextFunction } from 'express';
+import fs from 'node:fs';
+import path from 'node:path';
+import crypto from 'node:crypto';
+import { DB, all, one } from './db.js';
+import { AppError, User, PERMISSIONS, requireAdmin, requirePerm, can } from './domain/permissions.js';
+import * as auth from './services/auth.js';
+import * as ops from './services/ops.js';
+import * as master from './services/master.js';
+import * as q from './services/queries.js';
+import * as sales from './services/sales.js';
+import * as mat from './services/materials.js';
+import * as ind from './services/indirect.js';
+import { SCRAP_REASONS } from './services/ops.js';
+
+type Req = Request & { user: User; token: string };
+type H = (req: Req, res: Response) => any;
+
+export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string }) {
+  const app = express();
+  app.use(express.json({ limit: '15mb' }));
+  fs.mkdirSync(opts.uploadsDir, { recursive: true });
+  app.use('/uploads', express.static(opts.uploadsDir, { maxAge: '7d' }));
+
+  const wrap = (fn: H, pub = false) => async (req: Request, res: Response, next: NextFunction) => {
+    try {
+      const token = (req.headers.authorization ?? '').replace(/^Bearer\s+/i, '');
+      const user = auth.userFromToken(db, token);
+      if (!pub && !user) throw new AppError(401, 'Sessione scaduta: accedi di nuovo');
+      (req as Req).user = user!;
+      (req as Req).token = token;
+      const out = await fn(req as Req, res);
+      if (!res.headersSent) res.json(out ?? { ok: true });
+    } catch (e) {
+      next(e);
+    }
+  };
+  const r = express.Router();
+  const id = (req: Req, k = 'id') => Number(req.params[k]);
+
+  // ---- Accesso
+  r.post('/login', wrap((req) => auth.login(db, req.body.username, req.body.password), true));
+  r.post('/logout', wrap((req) => (auth.logout(db, req.token), { ok: true })));
+  r.get('/me', wrap((req) => req.user));
+
+  // ---- Dati di base per l'interfaccia
+  r.get('/meta', wrap(() => ({
+    permissions: PERMISSIONS,
+    scrap_reasons: SCRAP_REASONS,
+    indirect_voci: ind.INDIRECT_VOCI,
+    sites: all(db, 'SELECT * FROM sites ORDER BY code'),
+    locations: all(db, 'SELECT * FROM locations ORDER BY site_code, code'),
+    warehouses: mat.listWarehouses(db),
+    pots: mat.listPotMaterials(db),
+    settings: { indirect_method: ind.getSetting(db, 'indirect_method', 'pezzi_giorno') },
+    customers: all(db, "SELECT DISTINCT customer FROM (SELECT customer FROM reservations UNION SELECT customer FROM sales_docs) WHERE customer IS NOT NULL ORDER BY customer").map((x) => x.customer),
+    suppliers: all(db, "SELECT DISTINCT supplier FROM (SELECT supplier FROM lots UNION SELECT supplier FROM material_purchases) WHERE supplier IS NOT NULL ORDER BY supplier").map((x) => x.supplier),
+  })));
+  r.get('/dashboard', wrap((req) => q.dashboard(db, req.user)));
+
+  // ---- Posizioni
+  r.get('/locations/tree', wrap((req) => master.locationTree(db, { includeArchived: req.query.archived === '1' })));
+  r.post('/sites', wrap((req) => master.createSite(db, req.user, req.body)));
+  r.patch('/sites/:code', wrap((req) => master.updateSite(db, req.user, String(req.params.code), req.body)));
+  r.post('/locations', wrap((req) => ({ id: master.createLocation(db, req.user, req.body) })));
+  r.patch('/locations/:id', wrap((req) => master.updateLocation(db, req.user, id(req), req.body)));
+
+  // ---- Varietà e articoli
+  r.get('/varieties', wrap(() => master.listVarieties(db)));
+  r.get('/varieties/suggest', wrap((req) => master.suggestCode(db, String(req.query.botanical ?? ''))));
+  r.post('/varieties', wrap((req) => ({ code: master.saveVariety(db, req.user, req.body, true) })));
+  r.put('/varieties/:code', wrap((req) => ({ code: master.saveVariety(db, req.user, { ...req.body, code: req.params.code }, false) })));
+  r.get('/articles', wrap(() => master.listArticles(db)));
+  r.get('/articles/preview', wrap((req) => master.previewArticle(db, req.query as any)));
+  r.get('/articles/:code', wrap((req) => master.getArticle(db, String(req.params.code))));
+  r.post('/articles', wrap((req) => ({ code: master.saveArticle(db, req.user, req.body) })));
+  r.put('/articles/:code', wrap((req) => ({ code: master.saveArticle(db, req.user, req.body, String(req.params.code)) })));
+
+  // ---- Lotti: letture
+  r.get('/lots', wrap((req) => q.listLots(db, req.user, req.query as any)));
+  r.get('/lots/folder', wrap((req) => q.lotsInFolder(db, req.user, { site: req.query.site as string, location_id: Number(req.query.location_id) || undefined, showClosed: req.query.closed === '1' })));
+  r.get('/lots/search', wrap((req) => q.searchLots(db, String(req.query.q ?? ''))));
+  r.get('/lots/code-preview', wrap((req) => q.codePreview(db, req.query as any)));
+  r.get('/lots/by-code/:code', wrap((req) => {
+    const l = one(db, 'SELECT id FROM lots WHERE code = ?', String(req.params.code).toUpperCase());
+    if (!l) throw new AppError(404, 'Lotto non trovato');
+    return l;
+  }));
+  r.get('/lots/:id', wrap((req) => q.lotDetail(db, req.user, id(req))));
+  r.get('/lots/:id/tree', wrap((req) => q.lotTree(db, id(req))));
+
+  // ---- Lotti: operazioni (ogni servizio verifica il permesso: R26)
+  r.post('/ops/receive', wrap((req) => ops.receivePurchase(db, req.user, req.body)));
+  r.post('/ops/cutting', wrap((req) => ops.newCuttingLot(db, req.user, req.body)));
+  r.post('/ops/move', wrap((req) => ops.moveLots(db, req.user, req.body)));
+  r.post('/ops/unload', wrap((req) => ops.unload(db, req.user, req.body)));
+  r.post('/ops/adjust', wrap((req) => ops.inventoryAdjust(db, req.user, req.body)));
+  r.post('/ops/inventory', wrap((req) => {
+    requirePerm(req.user, 'rettifiche');
+    const rows: any[] = req.body.counts ?? [];
+    return rows.map((c) => {
+      try {
+        return { ok: true, ...ops.inventoryAdjust(db, req.user, { ...c, date: c.date ?? req.body.date }) };
+      } catch (e: any) {
+        return { ok: false, error: e.message, lot_id: c.lot_id };
+      }
+    });
+  }));
+  r.post('/ops/repot', wrap((req) => ops.repot(db, req.user, req.body)));
+  r.post('/ops/merge', wrap((req) => ops.mergeLots(db, req.user, req.body)));
+  r.post('/ops/transfer', wrap((req) => ops.transferLot(db, req.user, req.body)));
+  r.post('/ops/:id/reverse', wrap((req) => ops.reverseOp(db, req.user, id(req), req.body.reason)));
+  r.get('/ops', wrap((req) => q.operationsLog(db, req.user, req.query as any)));
+  r.post('/lots/:id/block', wrap((req) => ops.blockLot(db, req.user, id(req), req.body.reason)));
+  r.post('/lots/:id/unblock', wrap((req) => ops.unblockLot(db, req.user, id(req), req.body.reason)));
+  r.post('/lots/:id/notes', wrap((req) => ops.addNote(db, req.user, id(req), req.body.text, req.body.photo)));
+  r.post('/lots/:id/reservations', wrap((req) => ({ id: ops.addReservation(db, req.user, id(req), req.body) })));
+  r.patch('/reservations/:id', wrap((req) => ops.setReservationStatus(db, req.user, id(req), req.body.status)));
+  r.post('/lots/:id/forecasts', wrap((req) => ({ id: ops.addForecast(db, req.user, id(req), req.body) })));
+  r.delete('/forecasts/:id', wrap((req) => ops.archiveForecast(db, req.user, id(req))));
+
+  // ---- Vendite (§5.6)
+  r.get('/sales/available', wrap((req) => sales.availableLots(db, String(req.query.article ?? ''))));
+  r.get('/sales/docs', wrap((req) => (requirePerm(req.user, 'vendite'), sales.listSales(db))));
+  r.post('/sales/docs', wrap((req) => sales.issueSale(db, req.user, req.body)));
+  r.post('/sales/docs/:id/cancel', wrap((req) => sales.cancelSale(db, req.user, id(req), req.body.reason)));
+
+  // ---- Materiali (§5.5)
+  r.get('/materials/warehouses', wrap(() => mat.listWarehouses(db)));
+  r.post('/materials/warehouses', wrap((req) => mat.createWarehouse(db, req.user, req.body)));
+  r.get('/materials', wrap((req) => mat.listMaterials(db, req.query.warehouse as string)));
+  r.get('/materials/:id', wrap((req) => mat.materialDetail(db, id(req))));
+  r.post('/materials', wrap((req) => ({ id: mat.saveMaterial(db, req.user, req.body) })));
+  r.put('/materials/:id', wrap((req) => ({ id: mat.saveMaterial(db, req.user, { ...req.body, id: id(req) }) })));
+  r.post('/materials/:id/adjust', wrap((req) => mat.adjustMaterial(db, req.user, id(req), req.body)));
+  r.post('/material-purchases', wrap((req) => ({ id: mat.addPurchase(db, req.user, req.body) })));
+  r.post('/material-purchases/:id/distribute', wrap((req) => mat.distributePurchase(db, req.user, id(req), req.body)));
+
+  // ---- Costi (§5.4)
+  r.get('/costs/indirect', wrap((req) => (requirePerm(req.user, 'vedi_costi'), ind.indirectOverview(db, req.query.quarter as string))));
+  r.post('/costs/indirect', wrap((req) => ({ id: ind.addIndirectCost(db, req.user, req.body) })));
+  r.post('/costs/allocate', wrap((req) => ind.runAllocation(db, req.user, req.body.site_code, req.body.quarter)));
+  r.get('/costs/preview', wrap((req) => (requirePerm(req.user, 'vedi_costi'), (ind.getSetting(db, 'indirect_method', 'pezzi_giorno') === 'mq' ? ind.computeSqmDays : ind.computePieceDays)(db, String(req.query.site), String(req.query.quarter)))));
+  r.put('/settings', wrap((req) => {
+    requireAdmin(req.user);
+    if (req.body.indirect_method) ind.setSetting(db, 'indirect_method', req.body.indirect_method === 'mq' ? 'mq' : 'pezzi_giorno');
+  }));
+
+  // ---- Utenti
+  r.get('/users', wrap((req) => auth.listUsers(db, req.user)));
+  r.post('/users', wrap((req) => ({ id: auth.saveUser(db, req.user, req.body) })));
+  r.put('/users/:id', wrap((req) => ({ id: auth.saveUser(db, req.user, { ...req.body, id: id(req) }) })));
+  r.post('/profiles', wrap((req) => ({ id: auth.saveProfile(db, req.user, req.body) })));
+  r.put('/profiles/:id', wrap((req) => ({ id: auth.saveProfile(db, req.user, { ...req.body, id: id(req) }) })));
+
+  // ---- Foto (da computer o telefono)
+  r.post('/upload', wrap((req) => {
+    const m = /^data:(image\/(png|jpe?g|webp|heic));base64,(.+)$/.exec(req.body.data_url ?? '');
+    if (!m) throw new AppError(400, 'Formato immagine non supportato (PNG, JPG, WEBP)');
+    const buf = Buffer.from(m[3], 'base64');
+    if (buf.length > 10 * 1024 * 1024) throw new AppError(400, 'Immagine troppo grande (max 10 MB)');
+    const name = `${crypto.randomUUID()}.${m[2] === 'jpeg' ? 'jpg' : m[2]}`;
+    fs.writeFileSync(path.join(opts.uploadsDir, name), buf);
+    return { url: `/uploads/${name}` };
+  }));
+
+  app.use('/api', r);
+  app.use('/api', (_req, res) => res.status(404).json({ error: 'Endpoint inesistente' }));
+
+  if (opts.staticDir && fs.existsSync(opts.staticDir)) {
+    app.use(express.static(opts.staticDir));
+    app.get(/^\/(?!api|uploads).*/, (_req, res) => res.sendFile(path.join(opts.staticDir!, 'index.html')));
+  }
+
+  app.use((err: any, _req: Request, res: Response, _next: NextFunction) => {
+    const status = err instanceof AppError ? err.status : 400;
+    if (!(err instanceof AppError)) console.error(err);
+    res.status(status).json({ error: err.message ?? 'Errore' });
+  });
+  return app;
+}
+
+export { can };

@@ -1,0 +1,46 @@
+# FS Gestionale — lotti, magazzino e costi di produzione
+
+Prima bozza funzionante in locale del gestionale descritto in
+[`docs/specifiche-magazzino.md`](docs/specifiche-magazzino.md) (copia del documento originale nella radice).
+
+## Avvio
+
+```bash
+npm install
+npm run dev        # API su :3180 + interfaccia su http://localhost:5180
+```
+
+Al primo avvio crea `data/gestionale.db` (SQLite) con dati dimostrativi marzo–dicembre 2026.
+Utenti demo: `admin` (amministratore), `marco`, `luca`, `giulia`, `sara` con profili diversi;
+le password demo sono in `server/seed.ts`.
+
+App da telefono per la serra: http://localhost:5180/m
+
+Chi apre il programma per la prima volta trova la **Guida** (menu a sinistra o pulsante «Come si usa» in alto):
+cosa fa ogni sezione, in parole semplici. Ogni pagina ha inoltre il riquadro «Come funziona questa pagina», che si può chiudere e riaprire.
+
+## Comandi
+
+| Comando | Cosa fa |
+|---|---|
+| `npm run dev` | server + interfaccia in sviluppo |
+| `npm run seed` | ricrea il database demo (il precedente viene rinominato `.bak`) |
+| `npm test` | test delle regole (T1–T15) e di tutte le funzionalità del documento, permessi compresi |
+| `npm run typecheck` | controllo TypeScript |
+| `npm run build` / `npm start` | build e avvio in produzione su un'unica porta |
+
+## Struttura
+
+- `server/domain` — regole pure: codici lotto/articolo, calcolo costi, permessi
+- `server/services` — operazioni (carico, sposta, rinvasa, unisci, trasferisci, storno…), vendite, materiali, costi indiretti, anagrafiche, utenti
+- `server/app.ts` — API REST `/api`
+- `web/src/pages` — schermate del gestionale; `web/src/mobile` — app da campo
+
+## Principi applicati
+
+- La giacenza non è mai salvata: è sempre la somma dei movimenti.
+- Niente si cancella: gli errori si correggono con lo storno dell'operazione.
+- Il contatore dei codici lotto è mensile e unico per l'azienda.
+- I permessi sono verificati sul server, non solo nell'interfaccia; chi non ha «vedere i costi» non riceve proprio i dati di costo.
+- Costi indiretti per trimestre e sede, ripartiti a scelta per **pezzi × giorni** (standard) o per **m² occupati**; un ricalcolo registra solo la differenza.
+- Scelta nota: gli scarti lasciano il loro costo sulle piante sopravvissute (§5.4).

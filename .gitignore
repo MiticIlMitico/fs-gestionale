@@ -1,0 +1,12 @@
+node_modules/
+dist/
+# Dati locali: database, foto caricate, copie
+data/
+.backups/
+*.db
+*.db-*
+*.bak
+.env
+.env.*
+.DS_Store
+.claude/settings.local.json

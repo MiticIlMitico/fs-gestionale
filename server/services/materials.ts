@@ -1,0 +1,206 @@
+// Magazzini materiali (§5.5)
+import { DB, all, one, run, insert, tx } from '../db.js';
+import { User, requirePerm, requireAdmin, fail } from '../domain/permissions.js';
+import { round2 } from '../domain/costs.js';
+import { checkDate, nowIso, lastPrice, materialStock, logChange } from './core.js';
+
+export const DEFAULT_WAREHOUSES = [
+  { code: 'vasi', name: 'Vasi', mode: 'pezzo', sort: 1, is_pot: 1 },
+  { code: 'ciotole', name: 'Ciotole', mode: 'pezzo', sort: 2, is_pot: 1 },
+  { code: 'vassoi', name: 'Vassoi', mode: 'pezzo', sort: 3, is_pot: 0 },
+  { code: 'etichette', name: 'Etichette', mode: 'pezzo', sort: 4, is_pot: 0 },
+  { code: 'terriccio', name: 'Terriccio', mode: 'registro', sort: 5, is_pot: 0 },
+  { code: 'concimi', name: 'Concimi', mode: 'registro', sort: 6, is_pot: 0 },
+  { code: 'fitosanitari', name: 'Prodotti fitosanitari', mode: 'registro', sort: 7, is_pot: 0 },
+  { code: 'altro', name: 'Altro', mode: 'registro', sort: 8, is_pot: 0 },
+];
+
+export function listWarehouses(db: DB) {
+  return all(db, 'SELECT * FROM material_warehouses ORDER BY sort, name').map((w) => ({
+    ...w,
+    materials: Number(one(db, 'SELECT COUNT(*) c FROM materials WHERE warehouse_code = ? AND archived = 0', w.code).c),
+    spend_year: round2(
+      Number(
+        one(
+          db,
+          "SELECT COALESCE(SUM(p.total),0) s FROM material_purchases p JOIN materials m ON m.id = p.material_id WHERE m.warehouse_code = ? AND p.date >= date('now','-1 year')",
+          w.code,
+        ).s,
+      ),
+    ),
+  }));
+}
+
+export function createWarehouse(db: DB, user: User, inp: { code: string; name: string; mode: string }) {
+  requireAdmin(user);
+  const code = (inp.code ?? '').trim().toLowerCase().replace(/[^a-z0-9_]/g, '');
+  if (!code || !inp.name?.trim()) fail('Codice e nome obbligatori');
+  if (!['pezzo', 'registro'].includes(inp.mode)) fail('Gestione: a pezzo o solo registro');
+  if (one(db, 'SELECT 1 FROM material_warehouses WHERE code = ?', code)) fail('Magazzino già esistente');
+  insert(db, 'material_warehouses', { code, name: inp.name.trim(), mode: inp.mode, sort: 50, is_pot: 0, system: 0 });
+}
+
+export function listMaterials(db: DB, warehouse?: string) {
+  const sites = all(db, 'SELECT code FROM sites WHERE archived = 0 ORDER BY code');
+  const rows = warehouse
+    ? all(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.warehouse_code = ? ORDER BY m.archived, m.diameter, m.description', warehouse)
+    : all(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code ORDER BY w.sort, m.diameter, m.description');
+  return rows.map((m) => ({
+    ...m,
+    last_price: round2(lastPrice(db, m.id) * 1000) / 1000,
+    stock: Object.fromEntries(sites.map((s) => [s.code, materialStock(db, m.id, s.code)])),
+    undistributed: undistributed(db, m.id),
+    last_purchase: one(db, 'SELECT date FROM material_purchases WHERE material_id = ? ORDER BY date DESC LIMIT 1', m.id)?.date ?? null,
+  }));
+}
+
+/** Pezzi acquistati e non ancora distribuiti alle sedi */
+function undistributed(db: DB, materialId: number): number {
+  const bought = Number(one(db, 'SELECT COALESCE(SUM(qty),0) s FROM material_purchases WHERE material_id = ? AND site_code IS NULL', materialId).s);
+  const dist = Number(
+    one(db, "SELECT COALESCE(SUM(mm.qty),0) s FROM material_movements mm JOIN material_purchases p ON p.id = mm.purchase_id WHERE mm.material_id = ? AND mm.causale = 'distribuzione' AND p.site_code IS NULL", materialId).s,
+  );
+  return bought - dist;
+}
+
+export function saveMaterial(db: DB, user: User, inp: any) {
+  requirePerm(user, 'materiali');
+  const w = one(db, 'SELECT * FROM material_warehouses WHERE code = ?', inp.warehouse_code);
+  if (!w) fail('Magazzino inesistente');
+  if (!inp.description?.trim()) fail('Descrizione obbligatoria');
+  const row = {
+    warehouse_code: w.code,
+    description: inp.description.trim(),
+    diameter: inp.diameter === '' || inp.diameter == null ? null : Number(inp.diameter),
+    color: inp.color?.trim() || null,
+    unit: inp.unit?.trim() || (w.mode === 'pezzo' ? 'pz' : 'unità'),
+    notes: inp.notes?.trim() || null,
+  };
+  if (w.is_pot && !row.diameter) fail('Vasi e ciotole: indicare il diametro');
+  if (inp.id) {
+    const before = one(db, 'SELECT * FROM materials WHERE id = ?', inp.id);
+    if (!before) fail('Materiale non trovato', 404);
+    run(db, 'UPDATE materials SET description=?, diameter=?, color=?, unit=?, notes=?, archived=? WHERE id=?', row.description, row.diameter, row.color, row.unit, row.notes, inp.archived ? 1 : 0, inp.id);
+    for (const k of ['description', 'diameter', 'color', 'unit'] as const)
+      if (String(before[k] ?? '') !== String((row as any)[k] ?? '')) logChange(db, user, 'materials', inp.id, k, before[k], (row as any)[k]);
+    return inp.id;
+  }
+  return insert(db, 'materials', { ...row, created_at: nowIso() });
+}
+
+/** Acquisto di materiale (registro acquisti). Per i materiali a pezzo con sede indicata la giacenza sale subito. */
+export function addPurchase(
+  db: DB,
+  user: User,
+  inp: { date: string; supplier?: string; material_id: number; qty?: number; unit?: string; pallets?: number; pcs_per_pallet?: number; unit_price?: number; total?: number; document?: string; site_code?: string | null },
+) {
+  requirePerm(user, 'materiali');
+  const date = checkDate(inp.date);
+  const m = one(db, 'SELECT m.*, w.mode FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', inp.material_id);
+  if (!m) fail('Materiale non trovato');
+  let qty = Number(inp.qty);
+  const pallets = inp.pallets ? Number(inp.pallets) : null;
+  const ppp = inp.pcs_per_pallet ? Number(inp.pcs_per_pallet) : null;
+  if (pallets && ppp) qty = pallets * ppp;
+  if (!(qty > 0)) fail('Quantità non valida');
+  let unitPrice = inp.unit_price != null && (inp.unit_price as any) !== '' ? Number(inp.unit_price) : null;
+  let total = inp.total != null && (inp.total as any) !== '' ? Number(inp.total) : null;
+  if (unitPrice == null && total == null) fail('Indicare il prezzo unitario o il totale');
+  if (total == null) total = round2(qty * (unitPrice as number));
+  if (unitPrice == null) unitPrice = total / qty;
+  if (total < 0 || unitPrice < 0) fail('Prezzo non valido');
+  const site = inp.site_code || null;
+  if (site && !one(db, 'SELECT 1 FROM sites WHERE code = ?', site)) fail('Sede inesistente');
+  return tx(db, () => {
+    const id = insert(db, 'material_purchases', {
+      date, supplier: inp.supplier?.trim() || null, material_id: m.id, qty, unit: inp.unit?.trim() || m.unit, pallets, pcs_per_pallet: ppp,
+      unit_price: unitPrice, total, document: inp.document?.trim() || null, site_code: site, created_by: user.id, created_at: nowIso(),
+    });
+    if (m.mode === 'pezzo' && site)
+      insert(db, 'material_movements', { material_id: m.id, site_code: site, qty, causale: 'acquisto', purchase_id: id, date, user_id: user.id });
+    return id;
+  });
+}
+
+/** "Distribuisci alle sedi": bancali di un acquisto assegnati a IT-001 / IT-002 */
+export function distributePurchase(db: DB, user: User, purchaseId: number, inp: { date?: string; allocations: { site_code: string; pallets?: number; qty?: number }[] }) {
+  requirePerm(user, 'materiali');
+  return tx(db, () => {
+    const p = one(db, 'SELECT * FROM material_purchases WHERE id = ?', purchaseId);
+    if (!p) fail('Acquisto non trovato', 404);
+    if (p.site_code) fail('Questo acquisto è già assegnato a una sede');
+    const already = Number(one(db, "SELECT COALESCE(SUM(qty),0) s FROM material_movements WHERE purchase_id = ? AND causale = 'distribuzione'", p.id).s);
+    let total = 0;
+    const rows = inp.allocations
+      .map((a) => {
+        const q = a.pallets && p.pcs_per_pallet ? Number(a.pallets) * p.pcs_per_pallet : Number(a.qty ?? 0);
+        if (q < 0 || !Number.isFinite(q)) fail('Quantità non valida');
+        total += q;
+        return { site: a.site_code, q };
+      })
+      .filter((r) => r.q > 0);
+    if (!rows.length) fail('Indicare almeno una sede');
+    if (already + total > p.qty) fail(`Si possono distribuire al massimo ${p.qty - already} pz di questo acquisto`);
+    const date = inp.date ? checkDate(inp.date) : new Date().toISOString().slice(0, 10);
+    for (const r of rows) {
+      if (!one(db, 'SELECT 1 FROM sites WHERE code = ?', r.site)) fail('Sede inesistente');
+      insert(db, 'material_movements', { material_id: p.material_id, site_code: r.site, qty: r.q, causale: 'distribuzione', purchase_id: p.id, date, user_id: user.id });
+    }
+  });
+}
+
+export function adjustMaterial(db: DB, user: User, materialId: number, inp: { site_code: string; counted: number; date?: string; notes?: string }) {
+  requirePerm(user, 'materiali');
+  const counted = Number(inp.counted);
+  if (!Number.isFinite(counted) || counted < 0) fail('Quantità contata non valida');
+  const current = materialStock(db, materialId, inp.site_code);
+  const diff = counted - current;
+  if (diff === 0) return { diff };
+  insert(db, 'material_movements', {
+    material_id: materialId, site_code: inp.site_code, qty: diff, causale: 'rettifica', date: inp.date ? checkDate(inp.date) : new Date().toISOString().slice(0, 10),
+    user_id: user.id, notes: inp.notes || null,
+  });
+  return { diff };
+}
+
+/** Scheda materiale: storico acquisti, frequenza di riacquisto, spesa per mese e anno, andamento prezzo */
+export function materialDetail(db: DB, id: number) {
+  const m = one(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', id);
+  if (!m) fail('Materiale non trovato', 404);
+  const purchases = all(db, 'SELECT * FROM material_purchases WHERE material_id = ? ORDER BY date DESC, id DESC', id).map((p) => ({
+    ...p,
+    distributed: Number(one(db, "SELECT COALESCE(SUM(qty),0) s FROM material_movements WHERE purchase_id = ? AND causale = 'distribuzione'", p.id).s),
+  }));
+  const dates = [...new Set(purchases.map((p) => p.date))].sort();
+  let avgDays: number | null = null;
+  if (dates.length > 1) {
+    const span = (Date.parse(dates[dates.length - 1]) - Date.parse(dates[0])) / 86400000;
+    avgDays = Math.round(span / (dates.length - 1));
+  }
+  const byMonth = all(db, "SELECT substr(date,1,7) period, SUM(qty) qty, SUM(total) spend FROM material_purchases WHERE material_id = ? GROUP BY period ORDER BY period", id);
+  const byYear = all(db, "SELECT substr(date,1,4) period, SUM(qty) qty, SUM(total) spend FROM material_purchases WHERE material_id = ? GROUP BY period ORDER BY period", id);
+  const priceTrend = purchases
+    .slice()
+    .reverse()
+    .map((p) => ({ date: p.date, unit_price: p.unit_price ?? p.total / p.qty }));
+  const sites = all(db, 'SELECT code FROM sites WHERE archived = 0 ORDER BY code');
+  const movements = all(
+    db,
+    'SELECT mm.*, l.code lot_code, u.full_name user_name FROM material_movements mm LEFT JOIN lots l ON l.id = mm.lot_id LEFT JOIN users u ON u.id = mm.user_id WHERE mm.material_id = ? ORDER BY mm.date DESC, mm.id DESC LIMIT 200',
+    id,
+  );
+  return {
+    ...m,
+    last_price: lastPrice(db, id),
+    stock: Object.fromEntries(sites.map((s) => [s.code, materialStock(db, id, s.code)])),
+    undistributed: undistributed(db, id),
+    purchases, avg_repurchase_days: avgDays, by_month: byMonth, by_year: byYear, price_trend: priceTrend, movements,
+  };
+}
+
+export function listPotMaterials(db: DB) {
+  return all(
+    db,
+    "SELECT m.id, m.description, m.diameter, m.color, m.warehouse_code FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE w.is_pot = 1 AND m.archived = 0 ORDER BY m.warehouse_code DESC, m.diameter, m.color",
+  ).map((m) => ({ ...m, last_price: lastPrice(db, m.id) }));
+}
