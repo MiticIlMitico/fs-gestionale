@@ -145,6 +145,7 @@ export default function Receive() {
                       type="button"
                       role="radio"
                       aria-checked={r.mode === m}
+                      aria-label={MODES[m].label}
                       aria-describedby={`mode-${i}-${m}`}
                       className={cx('flex items-start gap-2.5 rounded-2xl px-3.5 py-2.5 text-left ring-1 transition-colors', r.mode === m ? 'bg-night text-white ring-night' : 'bg-white text-ink ring-line-strong hover:bg-paper')}
                       onClick={() => {

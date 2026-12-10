@@ -175,8 +175,8 @@ function NewPotForm({ article, onCancel, onCreated }: { article: NonNullable<Ret
   );
 }
 
-function DestSelect({ site, value, onChange, label = 'Posizione' }: { site?: string; value: any; onChange: (v: string) => void; label?: string }) {
-  const dests = useDestinations(site);
+function DestSelect({ site, value, onChange, label = 'Posizione', exclude = [] }: { site?: string; value: any; onChange: (v: string) => void; label?: string; exclude?: number[] }) {
+  const dests = useDestinations(site).filter((d) => !exclude.includes(d.id));
   return (
     <Select value={value ?? ''} onChange={(e) => onChange(e.target.value)} aria-label={label}>
       <option value="">Scegli…</option>
@@ -225,7 +225,11 @@ export function MoveModal({ items, toLocationId, onClose, onDone }: { items: Mov
   const [date, setDate] = useState(today());
   const [operator, setOperator] = useState(user?.full_name ?? '');
   const [notes, setNotes] = useState('');
-  const { busy, error, run } = useAction();
+  const { busy, error, setError, run } = useAction();
+  // La serra di partenza non è una destinazione (se tutti i lotti partono dalla stessa)
+  const fromIds = [...new Set(items.map((i) => i.from_location_id))];
+  const exclude = fromIds.length === 1 ? fromIds : [];
+  const pickTo = (v: string) => { setTo(v); setError(null); };
 
   const submit = () =>
     run(async () => {
@@ -256,14 +260,14 @@ export function MoveModal({ items, toLocationId, onClose, onDone }: { items: Mov
       <div className="space-y-4">
         <Field label="Verso" hint={sectors.length ? "L'area è divisa in settori: scegli il settore" : 'Serra o terrazza di arrivo, nella stessa sede. Per l\'altra sede usa «Trasferisci ad altra sede».'}>
           {sectors.length ? (
-            <Select value={to} onChange={(e) => setTo(e.target.value)}>
+            <Select value={to} onChange={(e) => pickTo(e.target.value)}>
               <option value="">Scegli il settore…</option>
-              {sectors.map((s) => (
+              {sectors.filter((s) => !exclude.includes(s.id)).map((s) => (
                 <option key={s.id} value={s.id}>{locName(s.id)}</option>
               ))}
             </Select>
           ) : (
-            <DestSelect site={site} value={to} onChange={setTo} />
+            <DestSelect site={site} value={to} onChange={pickTo} exclude={exclude} label="Verso" />
           )}
         </Field>
         <div className="overflow-hidden rounded-2xl border border-line bg-white">

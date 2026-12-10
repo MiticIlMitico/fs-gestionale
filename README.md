@@ -5,6 +5,8 @@ Prima bozza funzionante in locale del gestionale descritto in
 
 ## Avvio
 
+Serve Node 22 o più recente.
+
 ```bash
 npm install
 npm run dev        # API su :3180 + interfaccia su http://localhost:5180
@@ -16,6 +18,8 @@ le password demo sono in `server/seed.ts`.
 
 App da telefono per la serra: http://localhost:5180/m
 
+Per aggiornare una copia già scaricata: `git pull`, `npm install`, `npm run dev`. Per ripartire dai dati demo aggiornati: `npm run seed` (il database precedente resta come `.bak`).
+
 Chi apre il programma per la prima volta trova la **Guida** (menu a sinistra o pulsante «Come si usa» in alto):
 cosa fa ogni sezione, in parole semplici. Ogni pagina ha inoltre il riquadro «Come funziona questa pagina», che si può chiudere e riaprire.
 
@@ -25,7 +29,7 @@ cosa fa ogni sezione, in parole semplici. Ogni pagina ha inoltre il riquadro «C
 |---|---|
 | `npm run dev` | server + interfaccia in sviluppo |
 | `npm run seed` | ricrea il database demo (il precedente viene rinominato `.bak`) |
-| `npm test` | test delle regole (T1–T15) e di tutte le funzionalità del documento, permessi compresi |
+| `npm test` | test delle regole (T1–T16) e di tutte le funzionalità, permessi compresi |
 | `npm run typecheck` | controllo TypeScript |
 | `npm run build` / `npm start` | build e avvio in produzione su un'unica porta |
 
@@ -41,6 +45,7 @@ cosa fa ogni sezione, in parole semplici. Ogni pagina ha inoltre il riquadro «C
 - La giacenza non è mai salvata: è sempre la somma dei movimenti.
 - Niente si cancella: gli errori si correggono con lo storno dell'operazione.
 - Il contatore dei codici lotto è mensile e unico per l'azienda.
+- **R27**: il vaso o la ciotola di un lotto coincidono sempre con l'articolo (`V24-…` = vaso ø24, `C20-…` = ciotola ø20). I moduli propongono solo i vasi compatibili (o fanno creare quello mancante) e il server rifiuta gli altri; l'amministratore vede in Home i lotti incoerenti e può correggerli.
 - I permessi sono verificati sul server, non solo nell'interfaccia; chi non ha «vedere i costi» non riceve proprio i dati di costo.
 - Costi indiretti per sede e **mese di competenza** (una bolletta di più mesi si divide in parti uguali), **previste** o **sostenute**, con situazione ad oggi, grafici e scadenze; a mese chiuso si ripartiscono per **pezzi × giorni** (standard) o per **m² occupati** (solo se tutte le serre usate hanno la superficie); un ricalcolo registra solo la differenza.
 - **Fitosanitario** (permesso `fitosanitario`): trattamenti per lotto intero (per trattarne una parte si divide prima il lotto), prodotti con giacenza per sede scaricata in automatico, ricette, cronologia e programmazione. I trattamenti non entrano nel costo, si correggono con lo storno e i figli non li ereditano (li vedono come «lotti di origine»).
