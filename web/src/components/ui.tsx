@@ -105,7 +105,7 @@ export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAre
  */
 export function Field({ label, hint, error, children, className, required }: { label: ReactNode; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string; required?: boolean }) {
   return (
-    <label className={cx('flex min-w-0 flex-col gap-1', className)}>
+    <label className={cx('relative flex min-w-0 flex-col gap-1', className)}>
       <span className="text-[12.5px] font-semibold text-ink-2">
         {label}
         {required && <><span aria-hidden="true" className="ml-0.5 text-rust">*</span><span className="sr-only"> (obbligatorio)</span></>}

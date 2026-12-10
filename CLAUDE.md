@@ -8,4 +8,5 @@ La fonte di verità del dominio è `docs/specifiche-magazzino.md` (regole R1–R
 - Permessi: `requirePerm` lato server per ogni operazione.
 - Porte: interfaccia 5180 (strictPort), API 3180. Test: `server/tests/rules.test.ts` (T1–T15) e `server/tests/features.test.ts` (tutte le funzionalità, permessi).
 - Verifica: `npm run typecheck && npm test`; per la UI controllare a schermo desktop e `/m` a larghezza telefono.
+- Costi indiretti mese per mese (Fase 3): spese con periodo da–a, previste o sostenute; si ripartiscono solo le sostenute, a mese chiuso (`indirect_runs` tiene l'ultima ripartizione di ogni sede e mese). Prevista → sostenuta e storno sono righe nuove.
 - Scelta nota: gli scarti lasciano il costo sulle piante sopravvissute (§5.4), anche se R20 dice diversamente.

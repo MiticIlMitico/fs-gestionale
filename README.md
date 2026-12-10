@@ -42,5 +42,5 @@ cosa fa ogni sezione, in parole semplici. Ogni pagina ha inoltre il riquadro «C
 - Niente si cancella: gli errori si correggono con lo storno dell'operazione.
 - Il contatore dei codici lotto è mensile e unico per l'azienda.
 - I permessi sono verificati sul server, non solo nell'interfaccia; chi non ha «vedere i costi» non riceve proprio i dati di costo.
-- Costi indiretti per trimestre e sede, ripartiti a scelta per **pezzi × giorni** (standard) o per **m² occupati**; un ricalcolo registra solo la differenza.
+- Costi indiretti per sede e **mese di competenza** (una bolletta di più mesi si divide in parti uguali), **previste** o **sostenute**, con situazione ad oggi, grafici e scadenze; a mese chiuso si ripartiscono per **pezzi × giorni** (standard) o per **m² occupati** (solo se tutte le serre usate hanno la superficie); un ricalcolo registra solo la differenza.
 - Scelta nota: gli scarti lasciano il loro costo sulle piante sopravvissute (§5.4).

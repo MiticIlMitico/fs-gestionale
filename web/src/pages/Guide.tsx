@@ -63,7 +63,7 @@ const TASKS: Task[] = [
   },
   {
     icon: Calculator, title: 'Voglio sapere quanto costa una pianta', when: 'Per fare i prezzi.', to: '/costi', cta: 'Apri Costi', perm: 'vedi_costi',
-    steps: ['Ogni trimestre inserisci per sede le spese di luce, acqua e manodopera.', 'Premi "Ripartisci": il totale si divide sui lotti presenti in base a pezzi × giorni di presenza.', 'Nella scheda di ogni lotto trovi costo accumulato e costo per pianta (acquisto + vasi + quota spese).'],
+    steps: ['Inserisci per sede le spese di luce, acqua e manodopera con il mese di competenza (una bolletta di due mesi: periodo da–a). Quelle in arrivo come «prevista».', 'A mese finito premi "Ripartisci": le spese sostenute si dividono sui lotti presenti in base a pezzi × giorni di presenza.', 'Nella scheda di ogni lotto trovi costo accumulato e costo per pianta (acquisto + vasi + quota spese).'],
   },
   {
     icon: Package, title: 'Ho comprato vasi, terriccio o altro', when: 'All\'arrivo di materiali.', to: '/materiali', cta: 'Apri Materiali', perm: 'materiali',

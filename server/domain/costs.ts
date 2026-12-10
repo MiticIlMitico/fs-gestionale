@@ -30,6 +30,63 @@ export function quarterOf(date: string): string {
   return `${y}-Q${Math.floor((mo - 1) / 3) + 1}`;
 }
 
+// ---- Mesi di competenza (Fase 3: i costi indiretti si ragionano mese per mese)
+
+export const MONTH_RE = /^\d{4}-(0[1-9]|1[0-2])$/;
+const MONTHS_IT = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
+/** "2026-11" → "nov 2026" */
+export const monthLabelIt = (ym: string) => `${MONTHS_IT[Number(ym.slice(5, 7)) - 1]} ${ym.slice(0, 4)}`;
+/** "2026-03".."2026-04" → "mar–apr 2026"; stesso mese → "mar 2026" */
+export function periodLabelIt(from: string, to: string) {
+  if (from === to) return monthLabelIt(from);
+  if (from.slice(0, 4) === to.slice(0, 4)) return `${MONTHS_IT[Number(from.slice(5, 7)) - 1]}–${monthLabelIt(to)}`;
+  return `${monthLabelIt(from)} – ${monthLabelIt(to)}`;
+}
+
+export function monthRange(ym: string): { start: string; end: string; days: number } {
+  if (!MONTH_RE.test(ym)) throw new Error(`Mese non valido: ${ym} (formato AAAA-MM)`);
+  const [y, m] = ym.split('-').map(Number);
+  const start = new Date(Date.UTC(y, m - 1, 1));
+  const end = new Date(Date.UTC(y, m, 0));
+  return { start: iso(start), end: iso(end), days: end.getUTCDate() };
+}
+
+/** Periodo generico per i calcoli: mese (AAAA-MM) o, per compatibilità, trimestre (AAAA-Qn) */
+export const periodRange = (p: string) => (MONTH_RE.test(p) ? monthRange(p) : quarterRange(p));
+
+export const addMonths = (ym: string, k: number) => {
+  const [y, m] = ym.split('-').map(Number);
+  const t = y * 12 + (m - 1) + k;
+  return `${Math.floor(t / 12)}-${String((t % 12) + 1).padStart(2, '0')}`;
+};
+
+/** Mesi da `from` a `to` compresi */
+export function monthsBetween(from: string, to: string): string[] {
+  if (!MONTH_RE.test(from) || !MONTH_RE.test(to)) throw new Error('Mese non valido (formato AAAA-MM)');
+  const out: string[] = [];
+  for (let m = from; m <= to; m = addMonths(m, 1)) out.push(m);
+  return out;
+}
+
+/** Il trimestre "2026-Q2" come periodo di 3 mesi: 2026-04 … 2026-06 */
+export function quarterMonths(quarter: string): { from: string; to: string } {
+  const { start, end } = quarterRange(quarter);
+  return { from: start.slice(0, 7), to: end.slice(0, 7) };
+}
+
+export const monthOf = (date: string) => date.slice(0, 7);
+
+/**
+ * Una spesa su più mesi si divide in parti uguali sui mesi (al centesimo; il primo mese assorbe il resto).
+ * Il segno non cambia le parti: lo storno di una spesa annulla esattamente ogni mese.
+ */
+export function spreadOverMonths(amount: number, from: string, to: string): { month: string; amount: number }[] {
+  const months = monthsBetween(from, to);
+  const parts = allocate(Math.abs(amount), months.map(() => 1));
+  const sign = amount < 0 ? -1 : 1;
+  return months.map((month, i) => ({ month, amount: sign * parts[i] }));
+}
+
 const iso = (d: Date) => d.toISOString().slice(0, 10);
 const dayNum = (s: string) => Math.round(Date.parse(s + 'T00:00:00Z') / 86400000);
 

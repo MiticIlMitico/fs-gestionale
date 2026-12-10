@@ -283,7 +283,7 @@ Data e ora, utente, tipo e causale, lotto, quantità, posizione di partenza e/o 
 Ogni lotto accumula costi; il costo unitario è il costo accumulato diviso per la giacenza.
 
 - **Costi diretti:** acquisto del vaso ø5 (solo lotti da acquisto; le talee proprie non hanno costo d'acquisto, quindi il loro lotto parte da zero), vasi. Si registrano sul lotto quando avvengono.
-- **Costi indiretti** (luce, acqua, manodopera; le serre non sono riscaldate): si inseriscono ogni trimestre come totale per sede, presi da bollette e stipendi. Il totale della sede si divide sulle piante presenti in quella sede nel trimestre, per numero di piante pesato sui giorni di presenza (pezzi × giorni): una pianta presente tutto il trimestre paga una quota intera, una arrivata a metà trimestre ne paga metà. Un lotto trasferito tra sedi nel trimestre paga a ciascuna sede la quota dei giorni passati lì. Il criterio deve essere un'impostazione modificabile, perché in futuro si potrà passare alla ripartizione per metro quadro occupato. Lo scopo è una stima del costo per pianta utile a fare i prezzi, non il margine esatto di ogni lotto. La manodopera è tutta qui: le ore non si registrano lotto per lotto.
+- **Costi indiretti** (luce, acqua, manodopera; le serre non sono riscaldate): si inseriscono per sede e **mese di competenza**, presi da bollette e stipendi; una bolletta che copre più mesi (bimestrale, trimestrale) si inserisce una volta con il periodo da–a e si divide in parti uguali sui mesi. Ogni spesa è **prevista** (serve solo come promemoria e non pesa sui lotti) o **sostenuta**; una prevista diventa sostenuta con l'importo effettivo, senza modificare la riga originale, e una spesa sbagliata si storna. A mese chiuso, le spese sostenute della sede si dividono sulle piante presenti in quella sede nel mese, per numero di piante pesato sui giorni di presenza (pezzi × giorni): una pianta presente tutto il mese paga una quota intera, una arrivata a metà mese ne paga metà. Un lotto trasferito tra sedi nel mese paga a ciascuna sede la quota dei giorni passati lì. Il criterio deve essere un'impostazione modificabile, perché in futuro si potrà passare alla ripartizione per metro quadro occupato. Lo scopo è una stima del costo per pianta utile a fare i prezzi, non il margine esatto di ogni lotto. La manodopera è tutta qui: le ore non si registrano lotto per lotto.
 - **Vendite e scarichi** escono al costo unitario del momento: il costo unitario del lotto non cambia.
 - **Rinvaso:** il figlio eredita costo unitario del padre × pezzi prelevati, più i costi del rinvaso (vaso nuovo).
 - **Scarti durante la crescita o il rinvaso:** il loro costo resta sulle piante sopravvissute. È il comportamento corretto: il costo vero di una pianta venduta comprende quelle morte per arrivarci.
@@ -402,7 +402,7 @@ La parte fitosanitaria (trattamenti, passaporto delle piante, RUOP, certificati 
 - [x] Volumi reali: lotti nuovi al mese (conferma che 3 cifre bastano), varietà e lotti attivi. Deciso: 3 cifre bastano.
 - [x] Settori: dividere serre e terrazze in bancali o file? Deciso: per ora no (§4.3).
 - [x] Data di riferimento per le talee: messa a radicare (proposta) o altro momento. Deciso: messa a radicare.
-- [x] Metodo di ripartizione dei costi indiretti. Deciso: luce, acqua e manodopera, totale per sede, ogni trimestre, per numero di piante × giorni; in futuro opzione per metro quadro.
+- [x] Metodo di ripartizione dei costi indiretti. Deciso: luce, acqua e manodopera, totale per sede, ~~ogni trimestre~~ mese per mese (dopo la prova con il referente: i trimestri non erano comodi), per numero di piante × giorni; il metro quadro si attiva quando tutte le serre usate hanno la superficie.
 - [x] Copertura di rete in serre e terrazze: serve l'app offline? Deciso: per ora no.
 - [x] Etichette e stampante: materiale resistente, stampa in campo o in ufficio. Deciso: già risolto dall'azienda.
 - [x] Chi può approvare rettifiche di inventario e storni. Deciso: rettifiche e storni li fa solo l'utente autorizzato dall'amministratore, senza altra approvazione.
@@ -464,8 +464,8 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 | Materiale | magazzino di appartenenza (vasi, ciotole, vassoi, etichette, terriccio, concimi, prodotti fitosanitari, altro), descrizione, diametro, colore, gestione (a pezzo o solo registro) |  |
 | AcquistoMateriale | data, fornitore, materiale, quantità, unità, bancali e pezzi per bancale, prezzo, documento |  |
 | MovimentoMateriale | materiale, sede, quantità (+/−), causale (distribuzione alle sedi, rinvaso, rettifica), lotto collegato | Giacenza per sede = somma |
-| CostoIndiretto | sede, trimestre, voce (luce, acqua, manodopera), importo |  |
-| QuotaCostoLotto | lotto, sede, trimestre, pezzi-giorno, importo | Calcolata |
+| CostoIndiretto | sede, periodo di competenza (mese da–a), voce (luce, acqua, manodopera, altro), importo, stato (prevista/sostenuta), scadenza, nota facoltativa | Correzioni con righe nuove: sostituzione (prevista → sostenuta) e storno |
+| QuotaCostoLotto | lotto, sede, mese, pezzi-giorno, importo | Calcolata; nel lotto entra come riga di costo (solo la differenza se si ricalcola) |
 | Utente, Profilo, Permesso | utente → profilo → permessi attivi | Un solo amministratore iniziale |
 
 ### 8.4 Regole
@@ -502,7 +502,7 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 - **R21.** In una trasformazione il figlio riceve costo unitario del padre × pezzi prelevati (scarti compresi), più il costo dei vasi nuovi. Gli scarti non hanno un costo a parte.
 - **R22.** Vasi nel rinvaso: proposto 1 per pianta caricata nel figlio, modificabile; escono dal magazzino vasi della sede e valgono l'ultimo prezzo d'acquisto.
 - **R23.** Lotto da talea: costo iniziale 0. Il trasferimento tra sedi non aggiunge costi.
-- **R24.** Costi indiretti: per sede e trimestre. Quota del lotto = totale della sede × pezzi-giorno del lotto in quella sede ÷ pezzi-giorno di tutti i lotti della sede. I pezzi-giorno sono la somma, giorno per giorno, della giacenza del lotto nella sede. Il criterio (oggi pezzi-giorno, in futuro metri quadri) è un'impostazione.
+- **R24.** Costi indiretti: per sede e mese, solo spese sostenute e solo a mese chiuso; una spesa su più mesi pesa in parti uguali su ciascun mese. Quota del lotto = totale del mese della sede × pezzi-giorno del lotto in quella sede ÷ pezzi-giorno di tutti i lotti della sede. I pezzi-giorno sono la somma, giorno per giorno, della giacenza del lotto nella sede. Il criterio (oggi pezzi-giorno, in futuro metri quadri) è un'impostazione.
 - **R25.** Terriccio, concimi e prodotti fitosanitari non entrano nel costo del lotto.
 
 **Utenti**
@@ -526,7 +526,7 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 | T11 | Vendita da un lotto bloccato | Rifiutata | R15 |
 | T12 | Utente senza permesso "rettifiche" | Azione non visibile; chiamata al server rifiutata | R26 |
 | T13 | Esempio A (§6): carico 1000 a 1,20 €, vendita 350, quota indiretti 325 €, rinvaso 650 con 20 scarti, vasi 0,50 € | Padre chiuso; figlio 630 pz, costo 1.420 €, unitario 2,25 € | R20–R22 |
-| T14 | Costi indiretti IT-001 nel trimestre: 9.000 €. Lotto X 1.000 pz per 90 giorni, lotto Y 500 pz per 45 giorni | X 7.200 €, Y 1.800 € | R24 |
+| T14 | Costi indiretti IT-001 a gennaio: 3.900 €. Lotto X 1.000 pz per 31 giorni, lotto Y 500 pz per 16 giorni | X 3.100 €, Y 800 € | R24 |
 | T15 | Inventario: attesi 650 in S3, contati 640 | Rettifica −10 con causale "inventario" | R16 |
 | T16 | Ricevimento di 1000 `V24-OLEEUR` con vaso ø19 | Rifiutato: «Il vaso scelto è ø19 ma l'articolo V24-OLEEUR richiede un vaso ø24». Con vaso ø24 accettato | R27 |
 
@@ -538,6 +538,6 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 4. Trasformazioni e genealogia: rinvaso (anche parziale e con più padri), unione, trasferimento tra sedi; albero genealogico.
 5. Magazzino digitale da computer: albero delle posizioni, elenco lotti, trascinamento.
 6. Magazzini materiali, uno per tipo: vasi, ciotole e vassoi per sede, distribuzione dei bancali, registro acquisti di terriccio, concimi e prodotti fitosanitari.
-7. Costi: diretti, vasi nel rinvaso, costi indiretti trimestrali.
+7. Costi: diretti, vasi nel rinvaso, costi indiretti mensili.
 8. Collegamento con vendite e fatturazione: le due funzioni di §5.6.
 9. App da telefono (§4.4).

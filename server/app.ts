@@ -139,13 +139,15 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.post('/material-purchases/:id/distribute', wrap((req) => mat.distributePurchase(db, req.user, id(req), req.body)));
 
   // ---- Costi (§5.4)
-  r.get('/costs/indirect', wrap((req) => (requirePerm(req.user, 'vedi_costi'), ind.indirectOverview(db, req.query.quarter as string))));
+  r.get('/costs/overview', wrap((req) => (requirePerm(req.user, 'vedi_costi'), ind.costsOverview(db, Number(req.query.year) || undefined))));
   r.post('/costs/indirect', wrap((req) => ({ id: ind.addIndirectCost(db, req.user, req.body) })));
-  r.post('/costs/allocate', wrap((req) => ind.runAllocation(db, req.user, req.body.site_code, req.body.quarter)));
-  r.get('/costs/preview', wrap((req) => (requirePerm(req.user, 'vedi_costi'), (ind.getSetting(db, 'indirect_method', 'pezzi_giorno') === 'mq' ? ind.computeSqmDays : ind.computePieceDays)(db, String(req.query.site), String(req.query.quarter)))));
+  r.post('/costs/indirect/:id/settle', wrap((req) => ({ id: ind.settleIndirectCost(db, req.user, id(req), req.body) })));
+  r.post('/costs/indirect/:id/reverse', wrap((req) => ({ id: ind.reverseIndirectCost(db, req.user, id(req), req.body.reason) })));
+  r.get('/costs/preview', wrap((req) => (requirePerm(req.user, 'vedi_costi'), ind.previewAllocation(db, String(req.query.site), String(req.query.from), req.query.to ? String(req.query.to) : undefined))));
+  r.post('/costs/allocate', wrap((req) => ind.runAllocation(db, req.user, req.body.site_code, req.body.from ?? req.body.quarter, req.body.to)));
   r.put('/settings', wrap((req) => {
     requireAdmin(req.user);
-    if (req.body.indirect_method) ind.setSetting(db, 'indirect_method', req.body.indirect_method === 'mq' ? 'mq' : 'pezzi_giorno');
+    if (req.body.indirect_method) ind.setMethod(db, req.user, req.body.indirect_method);
   }));
 
   // ---- Utenti

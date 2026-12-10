@@ -7,10 +7,10 @@ import { fileURLToPath } from 'node:url';
 import { DB, one, insert, openDb, all, tx } from './db.js';
 import { hashPassword, loadUser } from './services/auth.js';
 import { DEFAULT_WAREHOUSES, saveMaterial, addPurchase, distributePurchase } from './services/materials.js';
-import { saveVariety, saveArticle } from './services/master.js';
+import { saveVariety, saveArticle, updateLocation } from './services/master.js';
 import * as ops from './services/ops.js';
 import { issueSale } from './services/sales.js';
-import { addIndirectCost, runAllocation, setSetting } from './services/indirect.js';
+import { addIndirectCost, runAllocation, setSetting, settleIndirectCost } from './services/indirect.js';
 import { nowIso, stockAt, stockByLocation } from './services/core.js';
 import { User, ALL_PERMISSIONS } from './domain/permissions.js';
 
@@ -249,11 +249,23 @@ function seedDemoInner(db: DB) {
   sell('2026-05-28', 'Garden Center Verde', 'DDT 101', [['V14-CITLIM', [[cit1.id, 60]]]]);
   ops.addReservation(db, giulia, ole2.id, { customer: 'Vivaio Sole di Puglia', qty: 60, delivery_date: '2026-12-18' });
 
-  // Q2 2026: costi indiretti
-  for (const [site, voce, amt] of [['IT-001', 'luce', 420], ['IT-001', 'acqua', 290], ['IT-001', 'manodopera', 3700], ['IT-002', 'luce', 164], ['IT-002', 'acqua', 180], ['IT-002', 'manodopera', 1440]] as const)
-    addIndirectCost(db, sara, { site_code: site, quarter: '2026-Q2', voce, amount: amt });
-  runAllocation(db, sara, 'IT-001', '2026-Q2');
-  runAllocation(db, sara, 'IT-002', '2026-Q2');
+  // Costi indiretti marzo – giugno 2026 (Fase 3: mese per mese; bollette luce bimestrali, acqua trimestrale)
+  const cost = (site: string, voce: string, from: string, to: string | null, amount: number, notes?: string, status: 'prevista' | 'sostenuta' = 'sostenuta', due_date?: string) =>
+    addIndirectCost(db, sara, { site_code: site, voce, period_from: from, period_to: to ?? from, amount, notes, status, due_date }) as number;
+  const wages1 = [1180, 1210, 1260, 1290, 1330, 1350, 1300, 1260, 1230]; // IT-001, marzo → novembre
+  const wages2 = [460, 480, 495, 510, 520, 505, 490, 485]; // IT-002, aprile → novembre
+  const ym = (k: number) => `2026-${String(k).padStart(2, '0')}`;
+  for (let k = 3; k <= 6; k++) cost('IT-001', 'manodopera', ym(k), null, wages1[k - 3], 'Buste paga e contributi');
+  for (let k = 4; k <= 6; k++) cost('IT-002', 'manodopera', ym(k), null, wages2[k - 4], 'Buste paga e contributi');
+  cost('IT-001', 'luce', '2026-03', '2026-04', 286.4, 'Bolletta Enel mar–apr');
+  cost('IT-001', 'luce', '2026-05', '2026-06', 318.9, 'Bolletta Enel mag–giu');
+  cost('IT-001', 'acqua', '2026-03', null, 84.5, 'Consorzio irriguo, marzo');
+  cost('IT-001', 'acqua', '2026-04', '2026-06', 312, 'Consorzio irriguo, 2° trimestre');
+  cost('IT-001', 'altro', '2026-05', null, 240, 'Manutenzione impianto di irrigazione');
+  cost('IT-002', 'luce', '2026-04', '2026-06', 158.2, 'Bolletta Enel apr–giu');
+  cost('IT-002', 'acqua', '2026-04', '2026-06', 176, 'Pozzo: energia pompa e analisi');
+  runAllocation(db, sara, 'IT-001', '2026-03', '2026-06');
+  runAllocation(db, sara, 'IT-002', '2026-04', '2026-06');
 
   // Luglio – settembre 2026: Esempio A del documento
   const exA = receive('2026-07-07', 'IT-001', 'V09-FICBEN', 1000, 1.2, 'S3', pot9)[0];
@@ -283,11 +295,16 @@ function seedDemoInner(db: DB) {
   ops.addReservation(db, giulia, exA.id, { customer: 'Vivaio Sole di Puglia', qty: 200, delivery_date: '2027-03-15' });
   ops.addForecast(db, giulia, exA.id, { qty: 400, period_from: '2027-03', period_to: '2027-05', customer_market: 'Mercato Germania' });
 
-  // Q3 2026
-  for (const [site, voce, amt] of [['IT-001', 'luce', 520], ['IT-001', 'acqua', 460], ['IT-001', 'manodopera', 3960], ['IT-002', 'luce', 190], ['IT-002', 'acqua', 260], ['IT-002', 'manodopera', 1520]] as const)
-    addIndirectCost(db, sara, { site_code: site, quarter: '2026-Q3', voce, amount: amt });
-  runAllocation(db, sara, 'IT-001', '2026-Q3');
-  runAllocation(db, sara, 'IT-002', '2026-Q3');
+  // Costi luglio – settembre 2026
+  for (let k = 7; k <= 9; k++) cost('IT-001', 'manodopera', ym(k), null, wages1[k - 3], 'Buste paga e contributi');
+  for (let k = 7; k <= 9; k++) cost('IT-002', 'manodopera', ym(k), null, wages2[k - 4], 'Buste paga e contributi');
+  cost('IT-001', 'luce', '2026-07', '2026-08', 362.7, 'Bolletta Enel lug–ago');
+  cost('IT-001', 'acqua', '2026-07', '2026-09', 468, 'Consorzio irriguo, 3° trimestre');
+  cost('IT-001', 'altro', '2026-09', null, 185, 'Teli ombreggianti');
+  cost('IT-002', 'luce', '2026-07', '2026-09', 192.4, 'Bolletta Enel lug–set');
+  cost('IT-002', 'acqua', '2026-07', '2026-09', 258, 'Pozzo: energia pompa');
+  runAllocation(db, sara, 'IT-001', '2026-07', '2026-09');
+  runAllocation(db, sara, 'IT-002', '2026-07', '2026-09');
 
   // Ottobre – dicembre 2026
   const children = all(db, 'SELECT * FROM lots WHERE derived_from = ? ORDER BY id', ole1.id);
@@ -333,9 +350,25 @@ function seedDemoInner(db: DB) {
   ops.addReservation(db, giulia, lotId(lavCut.code), { customer: 'Il Giardino di Anna', qty: 200, delivery_date: '2027-03-01' });
   ops.addForecast(db, giulia, lotId(lavCut.code), { qty: 500, period_from: '2027-03', period_to: '2027-04', customer_market: 'Italia – garden center' });
 
-  // Q4 2026 in corso: costi inseriti, ripartizione da fare a fine trimestre
-  for (const [site, voce, amt] of [['IT-001', 'luce', 380], ['IT-001', 'manodopera', 2640], ['IT-002', 'manodopera', 1020]] as const)
-    addIndirectCost(db, sara, { site_code: site, quarter: '2026-Q4', voce, amount: amt });
+  // Costi ottobre – dicembre 2026 e spese previste.
+  // Ottobre è ripartito; novembre ha spese sostenute non ancora ripartite (l'avviso in Costi lo segnala).
+  for (let k = 10; k <= 11; k++) cost('IT-001', 'manodopera', ym(k), null, wages1[k - 3], 'Buste paga e contributi');
+  for (let k = 10; k <= 11; k++) cost('IT-002', 'manodopera', ym(k), null, wages2[k - 4], 'Buste paga e contributi');
+  // la bolletta di set–ott era stata messa come prevista e poi è arrivata con l'importo effettivo
+  const luceSetOtt = cost('IT-001', 'luce', '2026-09', '2026-10', 330, 'Bolletta Enel set–ott (stima)', 'prevista', '2026-11-20');
+  settleIndirectCost(db, sara, luceSetOtt, { amount: 347.6, notes: 'Bolletta Enel set–ott' });
+  cost('IT-002', 'luce', '2026-10', '2026-11', 128.9, 'Bolletta Enel ott–nov');
+  runAllocation(db, sara, 'IT-001', '2026-10');
+  runAllocation(db, sara, 'IT-002', '2026-10');
+  // Previste: dicembre e i primi mesi del 2027
+  cost('IT-001', 'manodopera', '2026-12', null, 1650, 'Buste paga e tredicesime', 'prevista', '2026-12-27');
+  cost('IT-002', 'manodopera', '2026-12', null, 690, 'Buste paga e tredicesime', 'prevista', '2026-12-27');
+  cost('IT-001', 'luce', '2026-11', '2026-12', 372, 'Bolletta Enel nov–dic (stima)', 'prevista', '2027-01-20');
+  cost('IT-001', 'acqua', '2026-10', '2026-12', 395, 'Consorzio irriguo, 4° trimestre', 'prevista', '2027-01-15');
+  cost('IT-002', 'acqua', '2027-01', null, 1000, 'Canone annuale del pozzo', 'prevista', '2027-01-31');
+  cost('IT-001', 'altro', '2027-02', null, 420, 'Sostituzione teli di copertura serra 4', 'prevista', '2027-02-15');
+  // Le terrazze di IT-002 non hanno ancora la superficie misurata: il criterio a m² resta bloccato finché non si inseriscono
+  for (let i = 1; i <= 13; i++) updateLocation(db, admin, loc('IT-002', `T${i}`), { sqm: null });
   void hedCut; void giulia;
 }
 

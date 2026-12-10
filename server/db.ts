@@ -1,6 +1,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import fs from 'node:fs';
 import path from 'node:path';
+import { quarterMonths, spreadOverMonths, round2 } from './domain/costs.js';
 
 export type DB = DatabaseSync;
 
@@ -198,6 +199,65 @@ function migrate(db: DB) {
   addColumn(db, 'materials', 'attrs', "TEXT NOT NULL DEFAULT '{}'");
   // UTE-2: i profili non si cancellano, si archiviano
   addColumn(db, 'profiles', 'archived', 'INTEGER NOT NULL DEFAULT 0');
+  migrateMonthlyCosts(db);
+}
+
+/**
+ * Fase 3: costi indiretti mese per mese.
+ * - Ogni spesa ha un periodo di competenza (period_from–period_to, AAAA-MM), uno stato (prevista/sostenuta)
+ *   e si corregge solo con righe nuove: `replaces_id` (prevista diventata sostenuta) e `reversal_of` (storno).
+ * - Le spese trimestrali esistenti diventano un periodo di 3 mesi (stessa riga, stesso importo):
+ *   la divisione in parti uguali sui mesi la fa la regola generale delle spese pluri-mese.
+ * - Le ripartizioni trimestrali già fatte si leggono come 3 ripartizioni mensili da un terzo ciascuna,
+ *   così il ricalcolo di un mese registra solo le differenze rispetto a quanto già nei lotti.
+ * La colonna `quarter` resta (compatibilità): per le righe nuove contiene il trimestre del primo mese.
+ */
+function migrateMonthlyCosts(db: DB) {
+  addColumn(db, 'indirect_costs', 'period_from', 'TEXT');
+  addColumn(db, 'indirect_costs', 'period_to', 'TEXT');
+  addColumn(db, 'indirect_costs', 'status', "TEXT NOT NULL DEFAULT 'sostenuta'");
+  addColumn(db, 'indirect_costs', 'due_date', 'TEXT');
+  addColumn(db, 'indirect_costs', 'replaces_id', 'INTEGER REFERENCES indirect_costs(id)');
+  addColumn(db, 'indirect_costs', 'reversal_of', 'INTEGER REFERENCES indirect_costs(id)');
+  addColumn(db, 'indirect_allocations', 'month', 'TEXT');
+  addColumn(db, 'indirect_allocations', 'run_id', 'INTEGER');
+  db.exec(`CREATE TABLE IF NOT EXISTS indirect_runs (
+    id INTEGER PRIMARY KEY, site_code TEXT NOT NULL, month TEXT NOT NULL, run_at TEXT NOT NULL,
+    total REAL NOT NULL, lots INTEGER NOT NULL, method TEXT NOT NULL,
+    op_id INTEGER REFERENCES operations(id), user_id INTEGER REFERENCES users(id), legacy INTEGER NOT NULL DEFAULT 0
+  );
+  CREATE INDEX IF NOT EXISTS indirect_runs_key ON indirect_runs(site_code, month);
+  CREATE INDEX IF NOT EXISTS indirect_alloc_run ON indirect_allocations(run_id);`);
+
+  const legacyCosts = all(db, 'SELECT id, quarter FROM indirect_costs WHERE period_from IS NULL');
+  const legacyRuns = all(db, 'SELECT site_code, quarter, MAX(run_at) run_at FROM indirect_allocations WHERE month IS NULL GROUP BY site_code, quarter');
+  if (!legacyCosts.length && !legacyRuns.length) return;
+  tx(db, () => {
+    // Compilare le colonne nuove di una riga esistente fa parte della migrazione: importo e voce non cambiano.
+    for (const c of legacyCosts) {
+      const { from, to } = quarterMonths(c.quarter);
+      run(db, 'UPDATE indirect_costs SET period_from = ?, period_to = ? WHERE id = ?', from, to, c.id);
+    }
+    for (const r of legacyRuns) {
+      const { from, to } = quarterMonths(r.quarter);
+      const months = spreadOverMonths(1, from, to).map((m) => m.month);
+      if (one(db, `SELECT 1 FROM indirect_runs WHERE site_code = ? AND month IN (${months.map(() => '?').join(',')})`, r.site_code, ...months)) continue;
+      const rows = all(db, 'SELECT * FROM indirect_allocations WHERE site_code = ? AND quarter = ? AND run_at = ? AND month IS NULL', r.site_code, r.quarter, r.run_at);
+      // Se il trimestre era ripartito per intero, ogni mese risulta ripartito per la sua quota di spesa
+      const costs = all(db, "SELECT amount, period_from, period_to FROM indirect_costs WHERE site_code = ? AND status = 'sostenuta' AND quarter = ?", r.site_code, r.quarter);
+      const allocated = round2(rows.reduce((s, x) => s + x.amount, 0));
+      const fully = Math.abs(allocated - round2(costs.reduce((s, x) => s + x.amount, 0))) < 0.005;
+      months.forEach((month, i) => {
+        const parts = rows.map((x) => spreadOverMonths(x.amount, from, to)[i].amount);
+        const monthCost = costs.reduce((s, x) => s + (spreadOverMonths(x.amount, x.period_from ?? from, x.period_to ?? to).find((p) => p.month === month)?.amount ?? 0), 0);
+        const runId = insert(db, 'indirect_runs', {
+          site_code: r.site_code, month, run_at: r.run_at, total: round2(fully ? monthCost : parts.reduce((s, v) => s + v, 0)),
+          lots: rows.length, method: rows[0]?.method ?? 'pezzi_giorno', user_id: rows[0]?.user_id ?? null, legacy: 1,
+        });
+        rows.forEach((x, j) => insert(db, 'indirect_allocations', { run_id: runId, site_code: r.site_code, quarter: r.quarter, month, lot_id: x.lot_id, piece_days: Math.round((x.piece_days / 3) * 100) / 100, amount: parts[j], method: x.method, run_at: r.run_at, user_id: x.user_id }));
+      });
+    }
+  });
 }
 
 /** Esegue fn in una transazione IMMEDIATE: un solo scrittore alla volta (R2). */

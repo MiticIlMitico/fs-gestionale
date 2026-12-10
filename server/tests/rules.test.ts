@@ -206,16 +206,16 @@ describe('Costi (R20–R24)', () => {
     expect(pieceDays([{ date: '2026-01-01', qty: 1000 }], '2026-01-01', '2026-03-31')).toBe(90000);
     expect(pieceDays([{ date: '2026-02-15', qty: 500 }], '2026-01-01', '2026-03-31')).toBe(500 * 45);
     expect(allocate(9000, [90000, 22500])).toEqual([7200, 1800]);
-    // lo stesso caso dentro il database
+    // nel database, mese per mese (Fase 3): gennaio 3.900 €, X 1.000 pz tutto il mese, Y 500 pz dal 16 (16 giorni)
     const x = receive('2026-01-01', 1000);
-    const y = receive('2026-02-15', 500);
-    addIndirectCost(db, admin, { site_code: 'IT-001', quarter: '2026-Q1', voce: 'manodopera', amount: 9000 });
-    runAllocation(db, admin, 'IT-001', '2026-Q1');
-    expect(costOf(db, x.id)).toBe(7200);
-    expect(costOf(db, y.id)).toBe(1800);
+    const y = receive('2026-01-16', 500);
+    addIndirectCost(db, admin, { site_code: 'IT-001', month: '2026-01', voce: 'manodopera', amount: 3900 });
+    runAllocation(db, admin, 'IT-001', '2026-01');
+    expect(costOf(db, x.id)).toBe(3100); // 31.000 pezzi-giorno
+    expect(costOf(db, y.id)).toBe(800); // 8.000 pezzi-giorno
     // ricalcolo idempotente
-    runAllocation(db, admin, 'IT-001', '2026-Q1');
-    expect(costOf(db, x.id)).toBe(7200);
+    runAllocation(db, admin, 'IT-001', '2026-01');
+    expect(costOf(db, x.id)).toBe(3100);
   });
   it('R23 – lotto da talea parte da costo 0', () => {
     const t = ops.newCuttingLot(db, admin, { article_code: 'V09-FICBEN', qty: 500, date: '2026-03-10', site_code: 'IT-001', location_id: loc('IT-001', 'S4') }).lots[0];

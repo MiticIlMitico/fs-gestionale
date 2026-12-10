@@ -31,10 +31,6 @@ export const today = () => {
 };
 export const shortCode = (code: string) => code.replace(/^IT-\d{3}-/, '');
 export const sitePrefix = (code: string) => /^IT-\d{3}/.exec(code)?.[0] ?? '';
-export const currentQuarter = () => {
-  const d = new Date();
-  return `${d.getFullYear()}-Q${Math.floor(d.getMonth() / 3) + 1}`;
-};
 
 export const ORIGIN_LABEL: Record<string, string> = {
   acquisto: 'Acquisto', talea: 'Talea propria', rinvaso: 'Rinvaso', unione: 'Unione', trasferimento: 'Trasferimento tra sedi',

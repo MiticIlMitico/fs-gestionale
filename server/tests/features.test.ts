@@ -230,11 +230,12 @@ describe('Trasformazioni (§5.1)', () => {
   it('i costi indiretti seguono la sede: prima del trasferimento IT-001, dopo IT-002 (R24)', () => {
     const l = receive('2026-07-01', 100);
     const r = ops.transferLot(db, admin, { lot_id: l.id, qty: 100, to_location_id: loc('IT-002', 'T3'), date: '2026-08-16' });
-    addIndirectCost(db, admin, { site_code: 'IT-001', quarter: '2026-Q3', voce: 'luce', amount: 460 });
-    addIndirectCost(db, admin, { site_code: 'IT-002', quarter: '2026-Q3', voce: 'luce', amount: 470 });
-    runAllocation(db, admin, 'IT-001', '2026-Q3');
-    runAllocation(db, admin, 'IT-002', '2026-Q3');
-    expect(costOf(db, l.id)).toBe(460); // unico lotto in IT-001 nel trimestre
+    // agosto: 15 giorni in IT-001, 16 in IT-002; ogni sede ha un solo lotto nel mese
+    addIndirectCost(db, admin, { site_code: 'IT-001', month: '2026-08', voce: 'luce', amount: 460 });
+    addIndirectCost(db, admin, { site_code: 'IT-002', month: '2026-08', voce: 'luce', amount: 470 });
+    runAllocation(db, admin, 'IT-001', '2026-08');
+    runAllocation(db, admin, 'IT-002', '2026-08');
+    expect(costOf(db, l.id)).toBe(460);
     expect(costOf(db, r.lots[0].id)).toBe(470);
   });
 });
@@ -344,25 +345,25 @@ describe('Costi indiretti (R24)', () => {
     const b = receive('2026-07-01', 10, 0, 'V09-FICBEN', 'S2');
     setSetting(db, 'indirect_method', 'mq');
     updateLocation(db, admin, loc('IT-001', 'S2'), { sqm: null });
-    addIndirectCost(db, admin, { site_code: 'IT-001', quarter: '2026-Q3', voce: 'acqua', amount: 1000 });
-    expect(() => runAllocation(db, admin, 'IT-001', '2026-Q3')).toThrow(/Mancano: S2/);
+    addIndirectCost(db, admin, { site_code: 'IT-001', month: '2026-07', voce: 'acqua', amount: 1000 });
+    expect(() => runAllocation(db, admin, 'IT-001', '2026-07')).toThrow(/Mancano: S2/);
     updateLocation(db, admin, loc('IT-001', 'S2'), { sqm: 800 });
-    runAllocation(db, admin, 'IT-001', '2026-Q3');
+    runAllocation(db, admin, 'IT-001', '2026-07');
     // stessa superficie, stessi giorni: metà ciascuno anche se i pezzi sono 1000 contro 10
     expect(costOf(db, a.id)).toBe(500);
     expect(costOf(db, b.id)).toBe(500);
-    addIndirectCost(db, admin, { site_code: 'IT-001', quarter: '2026-Q3', voce: 'manodopera', amount: 200 });
-    runAllocation(db, admin, 'IT-001', '2026-Q3');
+    addIndirectCost(db, admin, { site_code: 'IT-001', month: '2026-07', voce: 'manodopera', amount: 200 });
+    runAllocation(db, admin, 'IT-001', '2026-07');
     expect(costOf(db, a.id)).toBe(600);
     const lines = all(db, "SELECT amount FROM lot_costs WHERE lot_id = ? AND kind = 'indiretti' ORDER BY id", a.id).map((r) => r.amount);
     expect(lines).toEqual([500, 100]);
-    expect(computeSqmDays(db, 'IT-001', '2026-Q3')).toHaveLength(2);
+    expect(computeSqmDays(db, 'IT-001', '2026-07')).toHaveLength(2);
   });
   it('a pezzi-giorno lo stesso caso premia il lotto più numeroso', () => {
     const a = receive('2026-07-01', 1000, 0, 'V09-FICBEN', 'S1');
     const b = receive('2026-07-01', 10, 0, 'V09-FICBEN', 'S2');
-    addIndirectCost(db, admin, { site_code: 'IT-001', quarter: '2026-Q3', voce: 'luce', amount: 1010 });
-    runAllocation(db, admin, 'IT-001', '2026-Q3');
+    addIndirectCost(db, admin, { site_code: 'IT-001', month: '2026-07', voce: 'luce', amount: 1010 });
+    runAllocation(db, admin, 'IT-001', '2026-07');
     expect(costOf(db, a.id)).toBe(1000);
     expect(costOf(db, b.id)).toBe(10);
   });
@@ -420,7 +421,7 @@ describe('Utenti e permessi (§5.7, R26)', () => {
       ['articoli', () => saveArticle(db, nobody, { variety_code: 'FICBEN', container: 'V', diameter: 22 })],
       ['posizioni', () => createLocation(db, nobody, { site_code: 'IT-001', code: 'S99', type: 'serra' })],
       ['materiali', () => saveMaterial(db, nobody, { warehouse_code: 'vasi', description: 'x', diameter: 9 })],
-      ['costi', () => addIndirectCost(db, nobody, { site_code: 'IT-001', quarter: '2026-Q3', voce: 'luce', amount: 1 })],
+      ['costi', () => addIndirectCost(db, nobody, { site_code: 'IT-001', month: '2026-07', voce: 'luce', amount: 1 })],
       ['utenti', () => saveUser(db, nobody, { username: 'x', full_name: 'x', password: 'xxxxxx', profile_id: 1 })],
       ['profili', () => saveProfile(db, nobody, { name: 'x', permissions: [] })],
     ];
