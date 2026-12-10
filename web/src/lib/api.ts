@@ -44,3 +44,31 @@ export async function uploadImage(file: File): Promise<string> {
   const res = await api<{ url: string }>('/upload', { body: { data_url: dataUrl } });
   return res.url;
 }
+
+/**
+ * Scarica un file dall'API (es. export CSV). Serve fetch con il token: un semplice link non lo invierebbe.
+ * Il nome del file arriva dal server (Content-Disposition); `fallback` se manca.
+ */
+export async function apiDownload(path: string, query: Record<string, any>, fallback: string): Promise<void> {
+  const qs = new URLSearchParams(Object.entries(query).filter(([, v]) => v !== undefined && v !== null && v !== '').map(([k, v]) => [k, String(v)])).toString();
+  const res = await fetch(`/api${path}${qs ? '?' + qs : ''}`, { headers: getToken() ? { Authorization: `Bearer ${getToken()}` } : {} });
+  if (!res.ok) {
+    let msg = `Errore ${res.status}`;
+    try {
+      msg = (await res.json())?.error ?? msg;
+    } catch {
+      /* risposta non JSON */
+    }
+    if (res.status === 401) onUnauthorized?.();
+    throw new ApiError(res.status, msg);
+  }
+  const name = /filename="([^"]+)"/.exec(res.headers.get('content-disposition') ?? '')?.[1] ?? fallback;
+  const url = URL.createObjectURL(await res.blob());
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = name;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}

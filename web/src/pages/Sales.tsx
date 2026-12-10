@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Plus, Trash2, Ban, Receipt, Eraser, Wand2 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useArticles } from '../lib/cache';
@@ -185,7 +186,7 @@ export default function Sales() {
         <div className="mt-3"><ErrorBox>{error}</ErrorBox></div>
       </Card>
 
-      <Card title="Documenti emessi" className="mt-4" pad={false}>
+      <Card title="Documenti emessi" className="mt-4" pad={false} actions={<Link to="/documenti-vendita" className="text-[13px] font-semibold text-leaf hover:underline">Tutti i documenti →</Link>}>
         {docs.loading && !docs.data ? <Loading /> : !docs.data?.length ? <Empty>Nessun documento</Empty> : (
           <table className="w-full text-[13px]">
             <thead><tr><Th>Data</Th><Th>Documento</Th><Th>Cliente</Th><Th>Righe e lotti</Th><Th>Stato</Th><Th /></tr></thead>

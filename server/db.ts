@@ -201,6 +201,20 @@ function migrate(db: DB) {
   addColumn(db, 'profiles', 'archived', 'INTEGER NOT NULL DEFAULT 0');
   migrateMonthlyCosts(db);
   migratePhyto(db);
+  migrateSalesRegister(db);
+}
+
+/**
+ * Fase 4 (§6.2): documenti di vendita.
+ * - `invoice_ref` / `invoice_date` sui DDT: collegamento (solo anagrafico) a una fattura differita, anche esterna.
+ * - `unit_price` sulle righe: facoltativo e oggi sempre vuoto. Prepara importi e IVA, da aggiungere
+ *   solo dopo l'incontro con il commercialista; nessuna schermata lo mostra o lo scrive.
+ */
+function migrateSalesRegister(db: DB) {
+  addColumn(db, 'sales_docs', 'invoice_ref', 'TEXT');
+  addColumn(db, 'sales_docs', 'invoice_date', 'TEXT');
+  addColumn(db, 'sales_lines', 'unit_price', 'REAL');
+  db.exec('CREATE INDEX IF NOT EXISTS sales_docs_date ON sales_docs(date);');
 }
 
 /**

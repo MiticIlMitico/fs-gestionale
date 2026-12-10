@@ -2,10 +2,11 @@
 import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, fail } from '../domain/permissions.js';
 import { costOut } from '../domain/costs.js';
-import { saleLineMismatch } from '../domain/sales.js';
+import { saleLineMismatch, invoiceLinkProblem, docLabel, LinkDoc } from '../domain/sales.js';
+import { toCsv, csvDate } from '../domain/csv.js';
 import {
   getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosedMany, createOp, addMove, addCost,
-  checkDate, posInt, nowIso, locationCode, getLocation, stockByLocation,
+  checkDate, posInt, nowIso, locationCode, getLocation, stockByLocation, logChange,
 } from './core.js';
 import { reverseOp } from './ops.js';
 
@@ -89,6 +90,7 @@ export function cancelSale(db: DB, user: User, docId: number, reason: string) {
     const doc = one(db, 'SELECT * FROM sales_docs WHERE id = ?', docId);
     if (!doc) fail('Documento non trovato', 404);
     if (doc.status === 'annullato') fail('Documento già annullato');
+    if (doc.invoice_ref) fail(`${docLabel(doc)} è collegato alla fattura ${doc.invoice_ref}: scollegalo prima di annullarlo (Documenti di vendita)`);
     const r = reverseOp(db, user, doc.op_id, reason || `Annullamento ${doc.doc_type} ${doc.number}`, true);
     run(db, "UPDATE sales_docs SET status = 'annullato', cancel_op_id = ? WHERE id = ?", r.op_id, docId);
     return r;
@@ -108,4 +110,102 @@ export function listSales(db: DB) {
       ).map((a) => ({ ...a, location_code: locationCode(db, getLocation(db, a.location_id)) })),
     })),
   }));
+}
+
+// ---------------------------------------------------------------- Documenti di vendita (Fase 4 §6.2)
+
+export interface DocFilters {
+  from?: string;
+  to?: string;
+  customer?: string;
+  type?: string;
+  /** 'da_fatturare': solo DDT emessi non ancora collegati a una fattura; 'collegati': solo DDT collegati */
+  invoice?: string;
+}
+
+/** Elenco dei documenti generati dalle vendite, con righe e pezzi. Nessun importo (non ancora previsto). */
+export function listDocuments(db: DB, user: User, f: DocFilters = {}) {
+  requirePerm(user, 'vendite');
+  const where: string[] = [];
+  const p: any[] = [];
+  if (f.from) (where.push('d.date >= ?'), p.push(checkDate(f.from, 'Data «dal»')));
+  if (f.to) (where.push('d.date <= ?'), p.push(checkDate(f.to, 'Data «al»')));
+  if (f.customer?.trim()) (where.push("lower(d.customer) LIKE '%' || lower(?) || '%'"), p.push(f.customer.trim()));
+  if (f.type) {
+    if (f.type !== 'DDT' && f.type !== 'Fattura') fail('Tipo di documento non valido');
+    where.push('d.doc_type = ?'), p.push(f.type);
+  }
+  if (f.invoice === 'da_fatturare') where.push("d.doc_type = 'DDT' AND d.status = 'emesso' AND d.invoice_ref IS NULL");
+  else if (f.invoice === 'collegati') where.push('d.invoice_ref IS NOT NULL');
+  const docs = all(
+    db,
+    `SELECT d.id, d.doc_type, d.number, d.date, d.customer, d.status, d.invoice_ref, d.invoice_date,
+            (SELECT COUNT(*) FROM sales_lines l WHERE l.doc_id = d.id) lines,
+            (SELECT COALESCE(SUM(qty), 0) FROM sales_lines l WHERE l.doc_id = d.id) pieces,
+            (SELECT o.date FROM operations o WHERE o.id = d.cancel_op_id) cancelled_on
+       FROM sales_docs d ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
+      ORDER BY d.date DESC, d.id DESC`,
+    ...p,
+  );
+  // Modifiche al collegamento con la fattura (collega / scollega), dal registro delle modifiche
+  const history = new Map<string, any[]>();
+  if (docs.length)
+    for (const h of all(
+      db,
+      `SELECT c.record_id, c.before, c.after, c.at, c.note, u.full_name user_name FROM change_log c LEFT JOIN users u ON u.id = c.user_id
+        WHERE c.table_name = 'sales_docs' AND c.field = 'invoice_ref' ORDER BY c.at, c.id`,
+    )) history.set(h.record_id, [...(history.get(h.record_id) ?? []), h]);
+  return docs.map((d) => ({ ...d, label: docLabel(d), invoice_history: history.get(String(d.id)) ?? [] }));
+}
+
+/** Export CSV dei documenti con gli stessi filtri dell'elenco (separatore «;», BOM UTF-8 per Excel) */
+export function documentsCsv(db: DB, user: User, f: DocFilters = {}) {
+  const rows = listDocuments(db, user, f);
+  return toCsv(
+    ['Tipo', 'Numero', 'Data', 'Cliente', 'Righe', 'Pezzi', 'Stato', 'Fattura differita', 'Data fattura'],
+    rows.map((d) => [d.doc_type, d.number, csvDate(d.date), d.customer, d.lines, d.pieces, d.status, d.invoice_ref ?? '', csvDate(d.invoice_date)]),
+  );
+}
+
+/**
+ * Collega uno o più DDT dello stesso cliente a una fattura differita (anche fatta con un altro programma).
+ * È un dato anagrafico del documento: righe, quantità, movimenti e costi non cambiano.
+ * Ogni collegamento resta nel registro delle modifiche (change_log).
+ */
+export function linkInvoice(db: DB, user: User, inp: { doc_ids: number[]; invoice_ref: string; invoice_date: string; note?: string }) {
+  requirePerm(user, 'vendite');
+  const ref = String(inp.invoice_ref ?? '').trim();
+  const date = checkDate(inp.invoice_date, 'Data della fattura');
+  const ids = [...new Set((inp.doc_ids ?? []).map(Number))];
+  return tx(db, () => {
+    const docs = ids.map((id) => {
+      const d = one(db, 'SELECT * FROM sales_docs WHERE id = ?', id) as LinkDoc | undefined;
+      if (!d) fail('Documento non trovato', 404);
+      return d!;
+    });
+    const sameRef = ref
+      ? (all(db, "SELECT * FROM sales_docs WHERE lower(trim(invoice_ref)) = lower(?) AND substr(invoice_date, 1, 4) = ?", ref, date.slice(0, 4)) as LinkDoc[])
+      : [];
+    const problem = invoiceLinkProblem(docs, { ref, date }, sameRef);
+    if (problem) fail(problem);
+    for (const d of docs) {
+      run(db, 'UPDATE sales_docs SET invoice_ref = ?, invoice_date = ? WHERE id = ?', ref, date, d.id);
+      logChange(db, user, 'sales_docs', d.id, 'invoice_ref', null, `${ref} del ${csvDate(date)}`, inp.note?.trim() || `Collegato alla fattura ${ref}`);
+    }
+    return { linked: docs.length, invoice_ref: ref, invoice_date: date };
+  });
+}
+
+/** Scollega un DDT dalla sua fattura (es. numero sbagliato). Il motivo resta nel registro delle modifiche. */
+export function unlinkInvoice(db: DB, user: User, docId: number, reason: string) {
+  requirePerm(user, 'vendite');
+  if (!reason?.trim()) fail('Scrivi il motivo: resta nella storia del documento');
+  return tx(db, () => {
+    const d = one(db, 'SELECT * FROM sales_docs WHERE id = ?', docId);
+    if (!d) fail('Documento non trovato', 404);
+    if (!d.invoice_ref) fail(`${docLabel(d)} non è collegato a nessuna fattura`);
+    run(db, 'UPDATE sales_docs SET invoice_ref = NULL, invoice_date = NULL WHERE id = ?', docId);
+    logChange(db, user, 'sales_docs', docId, 'invoice_ref', `${d.invoice_ref} del ${csvDate(d.invoice_date)}`, null, reason.trim());
+    return { ok: true };
+  });
 }

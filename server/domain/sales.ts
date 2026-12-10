@@ -65,3 +65,48 @@ export function saleLineMismatch(lineNo: number, qty: number, assigned: number):
   const given = assigned === 0 ? 'non ne hai assegnato nessuno' : `ne hai ${assigned === 1 ? 'assegnato' : 'assegnati'} ${fmt(assigned)}`;
   return `Riga ${lineNo}: la riga chiede ${pezzi(qty)} ma ${given} ai lotti`;
 }
+
+// ---------------------------------------------------------------- Documenti di vendita (Fase 4 §6.2)
+
+/** Etichetta del documento: «DDT 101» anche se il numero è stato scritto con o senza il tipo davanti */
+export function docLabel(d: { doc_type: string; number: string }): string {
+  return d.number.toUpperCase().startsWith(d.doc_type.toUpperCase()) ? d.number : `${d.doc_type} ${d.number}`;
+}
+
+export interface LinkDoc {
+  id: number;
+  doc_type: string;
+  number: string;
+  date: string;
+  customer: string;
+  status: string;
+  invoice_ref: string | null;
+  invoice_date: string | null;
+}
+
+/**
+ * Collegamento di uno o più DDT a una fattura differita (anche emessa da un altro programma).
+ * Il collegamento è solo un dato anagrafico: righe e quantità dei DDT non cambiano.
+ * Regole: solo DDT emessi, non già collegati, tutti dello stesso cliente, fattura non anteriore ai DDT.
+ * `sameRef` sono i DDT già collegati a una fattura con lo stesso numero nello stesso anno:
+ * devono avere lo stesso cliente e la stessa data (la numerazione delle fatture riparte ogni anno).
+ * Restituisce il primo problema in parole semplici, oppure null.
+ */
+export function invoiceLinkProblem(docs: LinkDoc[], invoice: { ref: string; date: string }, sameRef: LinkDoc[] = []): string | null {
+  if (!docs.length) return 'Scegli almeno un DDT da collegare';
+  if (!invoice.ref.trim()) return 'Scrivi il numero della fattura';
+  for (const d of docs) {
+    const name = docLabel(d);
+    if (d.doc_type !== 'DDT') return `${name} è già una fattura: si collegano solo i DDT`;
+    if (d.status === 'annullato') return `${name} è annullato: un documento annullato non si collega a una fattura`;
+    if (d.invoice_ref) return `${name} è già collegato alla fattura ${d.invoice_ref}: scollegalo prima`;
+    if (d.date > invoice.date) return `La fattura non può avere una data precedente al ${name} (${d.date.split('-').reverse().join('/')})`;
+  }
+  const key = sameCustomerKey(docs[0].customer);
+  if (docs.some((d) => sameCustomerKey(d.customer) !== key)) return 'I DDT scelti sono di clienti diversi: una fattura differita raggruppa i DDT di un solo cliente';
+  if (sameRef.length && sameCustomerKey(sameRef[0].customer) !== key) return `La fattura ${invoice.ref} è già collegata a DDT di ${sameRef[0].customer}: una fattura è di un solo cliente`;
+  const other = sameRef.find((d) => d.invoice_date !== invoice.date);
+  if (other) return `La fattura ${invoice.ref} risulta già con data ${other.invoice_date!.split('-').reverse().join('/')}: usa la stessa data`;
+  return null;
+}
+const sameCustomerKey = (c: string) => c.trim().toLowerCase();

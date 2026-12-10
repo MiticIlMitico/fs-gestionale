@@ -127,6 +127,18 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.get('/sales/docs', wrap((req) => (requirePerm(req.user, 'vendite'), sales.listSales(db))));
   r.post('/sales/docs', wrap((req) => sales.issueSale(db, req.user, req.body)));
   r.post('/sales/docs/:id/cancel', wrap((req) => sales.cancelSale(db, req.user, id(req), req.body.reason)));
+  // ---- Documenti di vendita (Fase 4 §6.2): elenco, export CSV, collegamento DDT → fattura differita
+  r.get('/sales/register', wrap((req) => sales.listDocuments(db, req.user, req.query as any)));
+  r.get('/sales/register.csv', wrap((req, res) => {
+    const csv = sales.documentsCsv(db, req.user, req.query as any);
+    const q = req.query as Record<string, string>;
+    const name = `documenti-vendita${q.from ? '_dal_' + q.from : ''}${q.to ? '_al_' + q.to : ''}.csv`.replace(/[^\w.-]/g, '');
+    res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+    res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+    res.send(csv);
+  }));
+  r.post('/sales/register/link', wrap((req) => sales.linkInvoice(db, req.user, req.body)));
+  r.post('/sales/docs/:id/unlink', wrap((req) => sales.unlinkInvoice(db, req.user, id(req), req.body.reason)));
 
   // ---- Materiali (§5.5)
   r.get('/materials/warehouses', wrap(() => mat.listWarehouses(db)));

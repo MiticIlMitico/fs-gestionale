@@ -9,7 +9,7 @@ import { hashPassword, loadUser } from './services/auth.js';
 import { DEFAULT_WAREHOUSES, saveMaterial, addPurchase, distributePurchase } from './services/materials.js';
 import { saveVariety, saveArticle, updateLocation } from './services/master.js';
 import * as ops from './services/ops.js';
-import { issueSale } from './services/sales.js';
+import { issueSale, cancelSale, linkInvoice } from './services/sales.js';
 import { addIndirectCost, runAllocation, setSetting, settleIndirectCost } from './services/indirect.js';
 import { nowIso, stockAt, stockByLocation, today } from './services/core.js';
 import { User, ALL_PERMISSIONS } from './domain/permissions.js';
@@ -226,15 +226,14 @@ function seedDemoInner(db: DB) {
   const cutting = (date: string, site: string, article: string, qty: number, area: string, pot: number) =>
     ops.newCuttingLot(db, luca, { date, site_code: site, article_code: article, qty, location_id: loc(site, area), pot_material_id: pot }).lots[0];
   const scrap = (lot: number, qty: number, reason: string, date: string, user: User = luca) => ops.unload(db, user, { lot_id: lot, qty, reason, date, causale: 'scarto' });
-  const sell = (date: string, customer: string, number: string, lines: [string, [number, number][]][]) => {
+  const sell = (date: string, customer: string, number: string, lines: [string, [number, number][]][]) =>
     issueSale(db, giulia, {
-      doc_type: 'DDT', number, date, customer,
+      doc_type: number.startsWith('Fattura') ? 'Fattura' : 'DDT', number, date, customer,
       lines: lines.map(([article, allocs]) => ({
         article_code: article, qty: allocs.reduce((s, a) => s + a[1], 0),
         allocations: allocs.map(([lot, q]) => ({ lot_id: lot, location_id: [...stockByLocation(db, lot)].sort((a, b) => b.qty - a.qty)[0].location_id, qty: q })),
       })),
     });
-  };
   const move = (lot: number, fromSite: string, from: string, to: string, qty: number, date: string, scrapQty = 0) =>
     ops.moveLots(db, luca, { date, moves: [{ lot_id: lot, from_location_id: loc(fromSite, from), to_location_id: loc(fromSite, to), qty, scrap_qty: scrapQty, scrap_reason: scrapQty ? 'moria' : undefined }] });
 
@@ -307,6 +306,8 @@ function seedDemoInner(db: DB) {
   move(rosCut.id, 'IT-001', 'S4', 'S11', 860, '2026-08-10');
   sell('2026-08-25', 'Flora Export GmbH', 'DDT 188', [['V09-LAVANG', [[lavCut.id, 600]]], ['V09-ROSOFF', [[rosCut.id, 300]]]]);
   sell('2026-09-12', 'Garden Center Verde', 'DDT 214', [['V09-FICBEN', [[exA.id, 350]]]]); // Esempio A: vendita 350
+  // Documenti di vendita (Fase 4 §6.2): due DDT di settembre raggruppati in una fattura differita di fine mese
+  sell('2026-09-26', 'Garden Center Verde', 'DDT 220', [['V09-FICELA', [[fela.id, 90]]]]);
   scrap(boug.id, 18, 'malattia', '2026-09-03', marco);
   // Trasferimento tra sedi: parte della lavanda va in IT-002
   ops.transferLot(db, marco, { lot_id: lav2.id, qty: 300, to_location_id: loc('IT-002', 'T5'), date: '2026-09-18', notes: 'Spostate in terrazza per l\'indurimento' });
@@ -356,6 +357,13 @@ function seedDemoInner(db: DB) {
   receive('2026-12-01', 'IT-001', 'V05V5-FICBEN', 3000, 0.4, '', pot55, [['S2', 600], ['S2', 600], ['S3', 600], ['S3', 600], ['S6', 600]]);
   sell('2026-10-30', 'Flora Export GmbH', 'DDT 266', [['V14-OLEEUR', [[children[1].id, 80]]]]);
   sell('2026-11-21', 'Il Giardino di Anna', 'DDT 301', [['V09-TRAJAS', [[traCut.id, 250]]], ['V09-HEDHEL', [[hedCut.id, 180]]]]);
+  // Fatture immediate (accompagnatorie), un DDT annullato e la fattura differita di settembre
+  sell('2026-10-08', 'Vivaio Sole di Puglia', 'Fattura 2026/87', [['V09-LAVANG', [[lav2.id, 120]]]]);
+  sell('2026-11-14', 'Garden Center Verde', 'Fattura 2026/102', [['V09-ROSOFF', [[rosCut.id, 100]]]]);
+  const ddtAnn = sell('2026-11-25', 'Il Giardino di Anna', 'DDT 305', [['V09-TRAJAS', [[traCut.id, 50]]]]);
+  cancelSale(db, giulia, ddtAnn.doc_id, 'Il cliente ha rinviato il ritiro: DDT annullato');
+  const ddtIds = all(db, "SELECT id FROM sales_docs WHERE number IN ('DDT 214', 'DDT 220') ORDER BY id").map((d) => d.id as number);
+  linkInvoice(db, giulia, { doc_ids: ddtIds, invoice_ref: 'FT 2026/118', invoice_date: '2026-09-30' });
   scrap(myrCut.id, 31, 'malattia', '2026-10-09', luca);
   // Un trattamento registrato per errore e stornato: il prodotto torna in giacenza
   const wrong = treat('2026-10-15', [cit1.id], [{ material_id: insect, dose: '0,5 ml/L', qty: 0.08 }], 'Afidi');

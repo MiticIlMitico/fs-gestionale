@@ -2,7 +2,7 @@ import { useState, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { showWelcomeAgain } from '../components/Welcome';
 import {
-  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Split,
+  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Split,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { cx } from '../components/ui';
@@ -48,6 +48,16 @@ const TASKS: Task[] = [
   {
     icon: Receipt, title: 'Ho venduto piante', when: 'All\'emissione di DDT o fattura.', to: '/vendite', cta: 'Apri Vendite', perm: 'vendite',
     steps: ['Crea il documento e, per ogni riga, scrivi il codice articolo.', 'Il programma mostra i lotti di quell\'articolo con giacenza e disponibilità: scegli da quali prendere (anche più di uno).', 'Emetti: il magazzino si scarica da solo e le prenotazioni di quel cliente si chiudono.', 'Se annulli il documento, le piante tornano in giacenza.'],
+  },
+  {
+    icon: FileText, title: 'Devo mandare i documenti al commercialista o fare la fattura di fine mese', when: 'A fine mese, o quando servono i DDT e le fatture di un periodo.', to: '/documenti-vendita', cta: 'Apri Documenti di vendita', perm: 'vendite',
+    steps: [
+      'In Documenti di vendita trovi tutti i DDT e le fatture emessi da Vendite, con data, cliente, righe, pezzi e stato (emesso o annullato).',
+      'Scegli il periodo (es. «Mese scorso»), il cliente o il tipo. «Esporta CSV» scarica proprio l\'elenco che vedi: si apre con Excel.',
+      'Fattura differita: con il filtro «DDT da fatturare» spunta i DDT di un cliente, premi «Collega a fattura» e scrivi numero e data della fattura, anche se l\'hai fatta con un altro programma. Righe e pezzi dei DDT non cambiano.',
+      'Numero sbagliato? «Scollega» con il motivo: resta nella storia del DDT. Un DDT annullato non si collega, e un DDT collegato si annulla solo dopo averlo scollegato.',
+      'Per ora non ci sono importi né IVA: si aggiungeranno dopo l\'incontro con il commercialista.',
+    ],
   },
   {
     icon: ClipboardCheck, title: 'Ho fatto l\'inventario', when: 'Almeno tre volte l\'anno, quando contate le piante.', to: '/inventario', cta: 'Apri Inventario', perm: 'rettifiche',

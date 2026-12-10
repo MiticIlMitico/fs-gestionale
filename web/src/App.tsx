@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, FormEvent, ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan,
+  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan, FileText,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/auth';
 import { api } from './lib/api';
@@ -17,6 +17,7 @@ import Receive from './pages/Receive';
 import Cutting from './pages/Cutting';
 import Inventory from './pages/Inventory';
 import Sales from './pages/Sales';
+import SalesDocs from './pages/SalesDocs';
 import OpsLog from './pages/OpsLog';
 import Articles, { ArticleDetail } from './pages/Articles';
 import Varieties from './pages/Varieties';
@@ -100,6 +101,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/carico/acquisto', label: 'Arrivo merce', hint: 'Registra le piante arrivate da un fornitore', icon: PackagePlus, perm: 'carico' },
       { to: '/carico/talea', label: 'Nuove talee', hint: 'Crea un lotto di talee messe a radicare', icon: Sprout, perm: 'carico' },
       { to: '/vendite', label: 'Vendite', hint: 'Scarica dal magazzino le piante vendute', icon: Receipt, perm: 'vendite' },
+      { to: '/documenti-vendita', label: 'Documenti di vendita', hint: 'DDT e fatture emessi: filtri, export per il commercialista, DDT in fattura differita', icon: FileText, perm: 'vendite' },
       { to: '/inventario', label: 'Inventario', hint: 'Inserisci i conteggi fatti in serra', icon: ClipboardCheck, perm: 'rettifiche' },
       { to: '/fitosanitario', label: 'Fitosanitario', hint: 'Trattamenti sui lotti, prodotti, ricette e programmazione', icon: SprayCan, perm: 'fitosanitario' },
       { to: '/movimenti', label: 'Storico', hint: 'Tutte le operazioni registrate, con chi e quando', icon: History },
@@ -291,6 +293,7 @@ function Routed() {
               <Route path="/carico/talea" element={<Guard perm="carico"><Cutting /></Guard>} />
               <Route path="/inventario" element={<Guard perm="rettifiche"><Inventory /></Guard>} />
               <Route path="/vendite" element={<Guard perm="vendite"><Sales /></Guard>} />
+              <Route path="/documenti-vendita" element={<Guard perm="vendite"><SalesDocs /></Guard>} />
               <Route path="/movimenti" element={<OpsLog />} />
               <Route path="/articoli" element={<Articles />} />
               <Route path="/articoli/:code" element={<ArticleDetail />} />
