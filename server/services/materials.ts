@@ -169,7 +169,7 @@ export function distributePurchase(db: DB, user: User, purchaseId: number, inp: 
       })
       .filter((r) => r.q > 0);
     if (!rows.length) fail('Indicare almeno una sede');
-    if (already + total > p.qty) fail(`Si possono distribuire al massimo ${p.qty - already} pz di questo acquisto`);
+    if (already + total > p.qty) fail(`Si possono distribuire al massimo ${(p.qty - already).toLocaleString('it-IT', { useGrouping: 'always' } as any)} pz di questo acquisto`);
     const date = inp.date ? checkDate(inp.date) : new Date().toISOString().slice(0, 10);
     for (const r of rows) {
       if (!one(db, 'SELECT 1 FROM sites WHERE code = ?', r.site)) fail('Sede inesistente');

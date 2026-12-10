@@ -23,6 +23,8 @@ export interface WarehouseConfig {
   /** L'unità di misura si sceglie (solo alla creazione, D4). Nei magazzini a pezzo è sempre «pz». */
   unit: boolean;
   unitHint?: string;
+  /** Esempio nel campo unità (default «es. sacchi 70 L») */
+  unitPlaceholder?: string;
 }
 
 /** Colonne vere della tabella materials; il resto va in attrs */
@@ -57,7 +59,9 @@ export const WAREHOUSE_FIELDS: Record<string, WarehouseConfig> = {
   concimi: { unit: true, unitHint: UNIT_HINT, fields: [{ ...PACKAGE, placeholder: 'es. sacco 25 kg' }] },
   fitosanitari: {
     unit: true,
-    unitHint: UNIT_HINT,
+    // Le dosi dei trattamenti scalano la giacenza in questa unità: serve L, kg, ml o g, non la confezione
+    unitHint: 'L\'unità in cui misuri dosi e giacenza: L, kg, ml o g. La confezione va nel campo sopra. Non si cambia dopo.',
+    unitPlaceholder: 'es. L o kg',
     fields: [
       { ...PACKAGE, placeholder: 'es. flacone 1 L' },
       { key: 'active_ingredient', label: 'Principio attivo', type: 'text', column: 'Principio attivo' },

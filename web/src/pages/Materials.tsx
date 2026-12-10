@@ -49,7 +49,7 @@ export default function Materials() {
                 <Badge tone={w.mode === 'pezzo' ? 'attiva' : undefined}>{w.mode === 'pezzo' ? 'a pezzo' : 'solo registro'}</Badge>
               </div>
               <div className="mt-3 text-base font-semibold group-hover:text-leaf">{w.name}</div>
-              <div className="mt-1 text-[12.5px] text-ink-3 num">{w.materials} materiali · spesa 12 mesi {eur(w.spend_year)}</div>
+              <div className="mt-1 text-[12.5px] text-ink-3 num">{w.materials} {w.materials === 1 ? 'materiale' : 'materiali'} · spesa 12 mesi {eur(w.spend_year)}</div>
               {w.is_pot ? <div className="mt-1 text-[11.5px] text-clay">Scarico automatico nel rinvaso</div> : null}
             </Link>
           ))}
@@ -91,10 +91,7 @@ export function PurchaseModal({ material, onClose, onDone }: { material: any; on
             <Field label="oppure pezzi totali"><Input type="number" disabled={!!(f.pallets && f.pcs_per_pallet)} value={f.pallets && f.pcs_per_pallet ? qty : f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>
           </>
         ) : (
-          <>
-            <Field label={`Quantità (${material.unit})`} required><Input type="number" min={0} value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>
-            <div className="self-end pb-2 text-[12px] text-ink-3">L'unità è quella del materiale: {material.unit}.</div>
-          </>
+          <Field label={`Quantità (${material.unit})`} required hint={`L'unità è quella del materiale: ${material.unit}`}><Input type="number" min={0} value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>
         )}
         <Field label={`Prezzo per ${piece ? 'pezzo' : 'unità'} (€)`} hint="Indica il prezzo unitario oppure il totale"><Input type="number" step="0.001" value={f.unit_price} onChange={(e) => setF({ ...f, unit_price: e.target.value })} /></Field>
         <Field label="oppure totale (€)"><Input type="number" step="0.01" value={f.total} onChange={(e) => setF({ ...f, total: e.target.value })} /></Field>
@@ -150,7 +147,7 @@ export function MaterialForm({ warehouse, initial, onClose, onDone }: { warehous
         {cfg.unit && (
           initial
             ? <Field label="Unità di misura" hint="Si sceglie alla creazione e non si cambia. Per una confezione diversa crea un altro materiale."><Input value={initial.unit} disabled /></Field>
-            : <Field label="Unità di misura" hint={cfg.unitHint}><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="es. sacchi 70 L" /></Field>
+            : <Field label="Unità di misura" hint={cfg.unitHint}><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder={cfg.unitPlaceholder ?? 'es. sacchi 70 L'} /></Field>
         )}
         {!cfg.unit && <p className="col-span-2 text-[12px] text-ink-3">Si conta a pezzi (pz).</p>}
         {initial && <div className="col-span-2"><Checkbox checked={!!f.archived} onChange={(v) => setF({ ...f, archived: v })} label="Archiviato (non compare più nelle scelte)" /></div>}
@@ -189,7 +186,7 @@ export function MaterialWarehouse() {
       <div className="overflow-x-auto rounded-[20px] bg-white shadow-[var(--shadow-card)]">
         {loading && !data ? <Loading /> : !data?.length ? <Empty>Nessun materiale</Empty> : (
           <table className="w-full text-[13px]">
-            <thead><tr><Th>Materiale</Th>{cols.map((x) => <Th key={x.key} className={x.type === 'number' ? 'text-right' : undefined}>{x.column}</Th>)}{piece && meta!.sites.map((s) => <Th key={s.code} className="text-right">{s.code} (pz)</Th>)}{piece && <Th className="text-right">Da distribuire</Th>}<Th className="text-right">Ultimo prezzo</Th><Th>Ultimo acquisto</Th><Th /></tr></thead>
+            <thead><tr><Th>Materiale</Th>{cols.map((x) => <Th key={x.key} className={x.type === 'number' ? 'text-right' : undefined}>{x.column}</Th>)}{piece && meta!.sites.map((s) => <Th key={s.code} className="text-right">{s.code} (pz)</Th>)}{piece && <Th className="text-right whitespace-normal!">Da distribuire</Th>}<Th className="text-right whitespace-normal!">Ultimo prezzo</Th><Th className="whitespace-normal!">Ultimo acquisto</Th><Th /></tr></thead>
             <tbody>
               {data.map((m) => (
                 <tr key={m.id} className={cx('cursor-pointer hover:bg-paper', m.archived && 'opacity-50')} onClick={() => nav(`/materiali/m/${m.id}`)}>
@@ -197,7 +194,7 @@ export function MaterialWarehouse() {
                   {cols.map((x) => <Td key={x.key} className={cx('whitespace-nowrap', x.type === 'number' && 'text-right num', x.wide && 'max-w-xs truncate')}>{cell(m, x)}</Td>)}
                   {piece && meta!.sites.map((s) => <Td key={s.code} className={cx('text-right num font-medium', m.stock[s.code] < 0 && 'text-rust')}>{n(m.stock[s.code])}</Td>)}
                   {piece && <Td className="text-right num">{m.undistributed ? n(m.undistributed) : '–'}</Td>}
-                  <Td className="text-right num">{eur3(m.last_price)}</Td>
+                  <Td className="text-right num">{m.last_purchase ? eur3(m.last_price) : '–'}</Td>
                   <Td className="num">{date(m.last_purchase)}</Td>
                   <Td className="text-right" >
                     {can('materiali') && <Button size="sm" icon={<ShoppingCart size={13} />} aria-label={`Registra un acquisto di ${m.description}`} title="Registra un acquisto" onClick={(e) => { e.stopPropagation(); setModal({ t: 'buy', m }); }}>Acquisto</Button>}

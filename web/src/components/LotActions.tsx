@@ -1092,12 +1092,6 @@ function PrintAfter({ lots, onClose, title, closed = [] }: { lots: { id: number;
       }
     >
       <p className="mb-3 text-sm text-ink-2">Nuov{lots.length > 1 ? 'i lotti' : 'o lotto'}:</p>
-      {closed.length > 0 && (
-        <div className="mb-3 flex items-start gap-2 rounded-xl bg-paper-2 px-3.5 py-2.5 text-[13px] text-ink-2 [&_a]:font-semibold [&_a]:text-leaf [&_a]:underline [&_a]:underline-offset-2" role="status">
-          <Archive size={16} className="mt-0.5 shrink-0" />
-          <ClosedLotsMessage lots={closed} mobile={mobile} />
-        </div>
-      )}
       <ul className="space-y-1">
         {lots.map((l) => (
           <li key={l.id}>
@@ -1108,6 +1102,13 @@ function PrintAfter({ lots, onClose, title, closed = [] }: { lots: { id: number;
           </li>
         ))}
       </ul>
+      {/* Il lotto chiuso è il padre: il messaggio va dopo i figli, non tra «Nuovo lotto:» e il codice */}
+      {closed.length > 0 && (
+        <div className="mt-4 flex items-start gap-2 rounded-xl bg-paper-2 px-3.5 py-2.5 text-[13px] text-ink-2 [&_a]:font-semibold [&_a]:text-leaf [&_a]:underline [&_a]:underline-offset-2" role="status">
+          <Archive size={16} className="mt-0.5 shrink-0" />
+          <ClosedLotsMessage lots={closed} mobile={mobile} />
+        </div>
+      )}
     </Modal>
   );
 }

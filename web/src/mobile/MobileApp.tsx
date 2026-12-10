@@ -282,6 +282,7 @@ function LotScreen() {
       <div className="mb-4 rounded-[20px] bg-white p-4 text-[14px] shadow-[var(--shadow-card)]">
         <div className="mb-1 text-[12px] uppercase tracking-wider text-ink-3">Posizioni</div>
         {lot.positions.map((p: any) => <div key={p.location_id} className="flex justify-between py-1"><span className="font-mono">{p.code}</span><span className="num font-semibold">{n(p.qty)}</span></div>)}
+        {!lot.positions.length && <div className="py-1 text-[13px] text-ink-3">Nessuna: il lotto non ha piante in serra.</div>}
         <div className="mt-2 text-[12.5px] text-ink-2">{ORIGIN_LABEL[lot.origin]} del {date(lot.birth_date)} · {lot.pot_desc ?? 'vaso non indicato'}</div>
       </div>
       {open && (

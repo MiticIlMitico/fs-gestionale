@@ -164,7 +164,7 @@ function ProductRows({ items, setItems, products, site, requireQty }: { items: I
             <Field label={`Prodotto ${items.length > 1 ? i + 1 : ''}`} required className="col-span-2 sm:col-span-1">
               <Select value={it.material_id} onChange={(e) => set(i, { material_id: e.target.value })}>
                 <option value="">Scegli il prodotto…</option>
-                {active.map((x) => <option key={x.id} value={x.id}>{x.description} ({x.unit}){site ? ` · ${qtyFmt(x.stock[site])} a ${site}` : ''}</option>)}
+                {active.map((x) => <option key={x.id} value={x.id}>{x.description}{site ? ` · ${qtyFmt(x.stock[site], x.unit)} a ${site}` : ` (${x.unit})`}</option>)}
               </Select>
             </Field>
             <Field label="Dose">
@@ -346,7 +346,7 @@ function Products() {
                   <Td className="whitespace-nowrap">{m.attrs.registration_no ?? '–'}</Td>
                   {sites.map((s) => <Td key={s.code} className={cx('text-right num font-medium whitespace-nowrap', (m.stock[s.code] ?? 0) < 0 && 'text-rust')}>{qtyFmt(m.stock[s.code] ?? 0, m.unit)}</Td>)}
                   <Td className="text-right num whitespace-nowrap">{qtyFmt(m.used_12m, m.unit)}</Td>
-                  <Td className="text-right num">{eur3(m.last_price)}</Td>
+                  <Td className="text-right num">{m.last_purchase ? `${eur3(m.last_price)}/${m.unit}` : '–'}</Td>
                   <Td className="text-right"><Button size="sm" icon={<ShoppingCart size={13} />} aria-label={`Registra un acquisto di ${m.description}`} onClick={(e) => { e.stopPropagation(); setModal({ t: 'buy', m }); }}>Acquisto</Button></Td>
                 </tr>
               ))}

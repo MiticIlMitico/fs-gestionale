@@ -302,6 +302,8 @@ describe('Materiali (§5.5)', () => {
     const v = saveMaterial(db, admin, { warehouse_code: 'vasi', description: 'Vaso ø14 nero', diameter: 14 }) as number;
     const p1 = addPurchase(db, admin, { date: '2026-01-10', material_id: v, pallets: 4, pcs_per_pallet: 1000, unit_price: 0.1, supplier: 'Plastica Srl' }) as number;
     expect(materialDetail(db, v).undistributed).toBe(4000);
+    // Messaggio leggibile, con il separatore delle migliaia (verifica finale)
+    expect(() => distributePurchase(db, admin, p1, { allocations: [{ site_code: 'IT-001', pallets: 3 }, { site_code: 'IT-002', pallets: 2 }] })).toThrow(/al massimo 4\.000 pz/);
     distributePurchase(db, admin, p1, { date: '2026-01-11', allocations: [{ site_code: 'IT-001', pallets: 3 }, { site_code: 'IT-002', pallets: 1 }] });
     expect(materialStock(db, v, 'IT-001')).toBe(3000);
     expect(materialStock(db, v, 'IT-002')).toBe(1000);
