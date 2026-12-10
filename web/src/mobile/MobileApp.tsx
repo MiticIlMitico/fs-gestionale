@@ -182,7 +182,7 @@ function MoveScreen() {
             const r = await api('/ops/move', { body: { date: today(), operator: user?.full_name, moves: [{ lot_id: lot.id, from_location_id: Number(from), to_location_id: Number(to), qty: Number(qty), scrap_qty: Number(scrap || 0), scrap_reason: reason || undefined }] } });
             notifyClosed(r?.closed_lots, 'Spostamento registrato');
             nav(`/m/lotto/${lot.id}/scheda`);
-          })}>Conferma</Button>
+          })}>Conferma spostamento</Button>
         </div>
       )}
     </Screen>
@@ -361,7 +361,7 @@ export default function MobileApp() {
         <Route path="lotto/:id/scarta" element={<ScrapScreen />} />
         <Route path="lotto/:id/rinvasa" element={<RepotScreen />} />
         <Route path="talea" element={<Screen title="Nuovo lotto da talea"><Cutting /></Screen>} />
-        <Route path="ricevimento" element={<Screen title="Ricevimento merce"><Receive /></Screen>} />
+        <Route path="ricevimento" element={<Screen title="Arrivo merce"><Receive /></Screen>} />
         <Route path="inventario" element={<CountScreen />} />
         <Route path="*" element={<Navigate to="/m" replace />} />
       </Routes>

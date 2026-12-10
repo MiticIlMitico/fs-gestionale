@@ -31,7 +31,7 @@ export default function Lots() {
           can('carico') && (
             <>
               <Link to="/carico/talea"><Button icon={<Sprout size={16} />}>Nuovo lotto da talea</Button></Link>
-              <Link to="/carico/acquisto"><Button variant="primary" icon={<PackagePlus size={16} />}>Ricevimento merce</Button></Link>
+              <Link to="/carico/acquisto"><Button variant="primary" icon={<PackagePlus size={16} />}>Registra arrivo merce</Button></Link>
             </>
           )
         }
@@ -61,7 +61,7 @@ export default function Lots() {
             <thead>
               <tr>
                 <Th>Lotto</Th><Th>Articolo</Th><Th>Origine</Th><Th>Nato</Th><Th>Posizioni</Th>
-                <Th className="text-right">Giacenza</Th><Th className="text-right">Disponibile</Th>
+                <Th className="text-right">Giacenza (pz)</Th><Th className="text-right">Disponibile (pz)</Th>
                 {can('vedi_costi') && <Th className="text-right">€/pz</Th>}
                 <Th>Stato</Th>
               </tr>

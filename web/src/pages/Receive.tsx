@@ -4,7 +4,7 @@ import { useAuth, useDestinations } from '../lib/auth';
 import { useArticles, invalidate } from '../lib/cache';
 import { api } from '../lib/api';
 import { n, today, eur } from '../lib/format';
-import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, InfoBox, cx } from '../components/ui';
+import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, InfoBox, cx, RequiredNote } from '../components/ui';
 import { PrintAfter, PotPicker, defaultPotFor } from '../components/LotActions';
 
 interface Row { article_code: string; qty: string; unit_price: string; pot: string; mode: 'single' | 'split'; allocations: { location: string; qty: string }[] }
@@ -68,7 +68,7 @@ export default function Receive() {
         },
       });
       invalidate('/articles');
-      toast(`Ricevimento registrato: ${r.lots.length} lott${r.lots.length === 1 ? 'o' : 'i'}`);
+      toast(`Arrivo registrato: ${r.lots.length} lott${r.lots.length === 1 ? 'o' : 'i'}`);
       setCreated(r.lots);
     });
 
@@ -76,7 +76,7 @@ export default function Receive() {
     return (
       <PrintAfter
         lots={created}
-        title="Ricevimento registrato"
+        title="Arrivo registrato"
         onClose={() => {
           setCreated(null);
           setRows([emptyRow()]);
@@ -101,14 +101,14 @@ export default function Receive() {
       />
       <Card title="Documento del fornitore">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Field label="Sede di arrivo">
+          <Field label="Sede di arrivo" required>
             <Select value={site} onChange={(e) => { setSite(e.target.value); setRows(rows.map((r) => ({ ...r, allocations: r.allocations.map((a) => ({ ...a, location: '' })) }))); }}>
               {meta?.sites.filter((s) => !s.archived).map((s) => <option key={s.code} value={s.code}>{s.code} · {s.name}</option>)}
             </Select>
           </Field>
-          <Field label="Data di arrivo" hint="Determina AAMM del codice"><Input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-          <Field label="Fornitore"><Input list="suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} /></Field>
-          <Field label="DDT fornitore"><Input value={doc} placeholder="es. DDT 1234/26" onChange={(e) => setDoc(e.target.value)} /></Field>
+          <Field label="Data di arrivo" required hint="Dà anno e mese al codice del lotto"><Input type="date" max={today()} value={date} onChange={(e) => setDate(e.target.value)} /></Field>
+          <Field label="Fornitore" required><Input list="suppliers" value={supplier} onChange={(e) => setSupplier(e.target.value)} /></Field>
+          <Field label="DDT fornitore" required><Input value={doc} placeholder="es. DDT 1234/26" onChange={(e) => setDoc(e.target.value)} /></Field>
           <datalist id="suppliers">{meta?.suppliers.map((s) => <option key={s} value={s} />)}</datalist>
         </div>
       </Card>
@@ -124,13 +124,13 @@ export default function Receive() {
             <div key={i} data-flash={`r${i}`} className={cx('rounded-[var(--radius-card)]', cls(`r${i}`))}>
             <Card title={`Riga ${i + 1}`} actions={rows.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => setRows(rows.filter((_, j) => j !== i))}>Togli riga</Button>}>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-12">
-                <Field label="Articolo" className="col-span-2 md:col-span-4">
+                <Field label="Articolo" required className="col-span-2 md:col-span-4">
                   <Select value={r.article_code} onChange={(e) => upd(i, { article_code: e.target.value, pot: defaultPotFor(meta?.pots, e.target.value) })}>
                     <option value="">Scegli l'articolo…</option>
                     {articles?.filter((x) => x.status === 'attivo').map((x) => <option key={x.code} value={x.code}>{x.code} · {x.description}</option>)}
                   </Select>
                 </Field>
-                <Field label="Q.tà arrivata" className="md:col-span-2"><Input type="number" min={1} value={r.qty} onChange={(e) => upd(i, { qty: e.target.value })} /></Field>
+                <Field label="Pezzi arrivati" required className="md:col-span-2"><Input type="number" min={1} value={r.qty} onChange={(e) => upd(i, { qty: e.target.value })} /></Field>
                 <Field label="Prezzo €/pz" className="md:col-span-2"><Input type="number" step="0.001" min={0} value={r.unit_price} onChange={(e) => upd(i, { unit_price: e.target.value })} /></Field>
                 <PotPicker className="col-span-2 md:col-span-4" articleCode={r.article_code} value={r.pot} onChange={(v) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, pot: v } : x)))} />
               </div>
@@ -166,14 +166,14 @@ export default function Receive() {
               <div className="mt-3 space-y-2">
                 {r.allocations.map((al, k) => (
                   <div key={k} data-flash={`a${i}-${k}`} className={cx('-mx-2 flex flex-wrap items-end gap-2 rounded-xl px-2 py-1', cls(`a${i}-${k}`))}>
-                    <Field label={r.mode === 'split' ? `Lotto ${k + 1} · serra o terrazza` : 'Serra o terrazza'} className="min-w-[200px] flex-1">
+                    <Field label={r.mode === 'split' ? `Lotto ${k + 1} · serra o terrazza` : 'Serra o terrazza'} required className="min-w-[200px] flex-1">
                       <Select value={al.location} onChange={(e) => upd(i, { allocations: r.allocations.map((x, j) => (j === k ? { ...x, location: e.target.value } : x)) })}>
                         <option value="">Scegli…</option>
                         {dests.map((d) => <option key={d.id} value={d.id}>{d.code} · {d.type}</option>)}
                       </Select>
                     </Field>
                     {multiAlloc && (
-                      <Field label="Pezzi" className="w-28"><Input type="number" min={1} value={al.qty} onChange={(e) => upd(i, { allocations: r.allocations.map((x, j) => (j === k ? { ...x, qty: e.target.value } : x)) })} /></Field>
+                      <Field label="Pezzi" required className="w-28"><Input type="number" min={1} value={al.qty} onChange={(e) => upd(i, { allocations: r.allocations.map((x, j) => (j === k ? { ...x, qty: e.target.value } : x)) })} /></Field>
                     )}
                     <div className="pb-2 text-[13px]">{r.mode === 'split' && codes[k] ? <LotCode code={codes[k]} size="sm" /> : null}</div>
                     {r.allocations.length > 1 && <Button variant="ghost" size="sm" onClick={() => upd(i, { allocations: r.allocations.filter((_, j) => j !== k) })} aria-label="Togli"><Trash2 size={14} /></Button>}
@@ -208,10 +208,11 @@ export default function Receive() {
       )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
         <Button icon={<Plus size={15} />} onClick={() => { setRows([...rows, emptyRow()]); flash(`r${rows.length}`); }}>Aggiungi riga del DDT</Button>
-        <Input className="w-full sm:w-auto sm:max-w-sm sm:flex-1" placeholder="Note (facoltative)" value={notes} onChange={(e) => setNotes(e.target.value)} />
-        <Button variant="primary" size="lg" className="w-full sm:ml-auto sm:w-auto" loading={busy} onClick={submit}>Registra ricevimento</Button>
+        <Input className="w-full sm:w-auto sm:max-w-sm sm:flex-1" placeholder="Note (facoltative)" aria-label="Note" value={notes} onChange={(e) => setNotes(e.target.value)} />
+        <Button variant="primary" size="lg" className="w-full sm:ml-auto sm:w-auto" loading={busy} onClick={submit}>Registra arrivo</Button>
       </div>
       <div className="mt-3 space-y-2">
+        <RequiredNote later={false} />
         <ErrorBox>{error}</ErrorBox>
         <InfoBox>Il codice viene assegnato dal software alla registrazione: le anteprime possono cambiare se nel frattempo qualcun altro carica un lotto.</InfoBox>
       </div>

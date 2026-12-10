@@ -1,5 +1,6 @@
 import { useState, ReactNode } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useNavigate } from 'react-router-dom';
+import { showWelcomeAgain } from '../components/Welcome';
 import {
   PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen,
 } from 'lucide-react';
@@ -100,6 +101,7 @@ function TaskItem({ t, open, onToggle }: { t: Task; open: boolean; onToggle: () 
 
 export default function Guide() {
   const { can, user } = useAuth();
+  const nav = useNavigate();
   const [open, setOpen] = useState<number | null>(0);
   const tasks = TASKS.filter((t) => !t.perm || can(t.perm) || (t.title.startsWith('Un lotto') && user?.is_admin));
   return (
@@ -111,6 +113,9 @@ export default function Guide() {
           Il programma segue ogni gruppo di piante dall'arrivo (o dalla talea) fino alla vendita: dove si trova, quante piante ci sono, cosa è successo e quanto è costato.
           Non devi mai scrivere a mano la giacenza: la calcola il programma da quello che registri.
         </p>
+        <button onClick={() => { showWelcomeAgain(user?.id); nav('/'); }} className="mt-4 inline-flex h-10 items-center gap-2 rounded-full bg-night px-4 text-[13px] font-semibold text-white hover:bg-black focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lime/50">
+          Mostra la scheda di benvenuto <MoveRight size={15} />
+        </button>
       </section>
 
       <h2 className="mb-3 mt-8 text-[17px] font-bold">Cinque parole da sapere</h2>

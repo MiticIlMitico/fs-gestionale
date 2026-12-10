@@ -41,8 +41,10 @@ export function listUsers(db: DB, user: User) {
   requireAdmin(user);
   return {
     users: all(db, 'SELECT u.id, u.username, u.full_name, u.active, u.profile_id, p.name profile FROM users u JOIN profiles p ON p.id = u.profile_id ORDER BY u.full_name'),
-    profiles: all(db, 'SELECT * FROM profiles ORDER BY is_admin DESC, name').map((p) => ({
+    profiles: all(db, 'SELECT * FROM profiles ORDER BY archived, is_admin DESC, name').map((p) => ({
       ...p,
+      archived: !!p.archived,
+      users: all(db, 'SELECT full_name, active FROM users WHERE profile_id = ? ORDER BY full_name', p.id),
       permissions: p.is_admin ? ALL_PERMISSIONS : all(db, 'SELECT perm FROM profile_permissions WHERE profile_id = ?', p.id).map((r) => r.perm),
     })),
   };
@@ -53,7 +55,10 @@ export function saveUser(db: DB, user: User, inp: { id?: number; username: strin
   const username = String(inp.username ?? '').trim().toLowerCase();
   if (!/^[a-z0-9._-]{3,30}$/.test(username)) fail('Nome utente: 3–30 caratteri, lettere minuscole, numeri, punto o trattino');
   if (!inp.full_name?.trim()) fail('Nome e cognome obbligatori');
-  if (!one(db, 'SELECT 1 FROM profiles WHERE id = ?', inp.profile_id)) fail('Profilo inesistente');
+  const profile = one(db, 'SELECT * FROM profiles WHERE id = ?', inp.profile_id);
+  if (!profile) fail('Profilo inesistente');
+  // UTE-2: un profilo archiviato non si assegna a utenti attivi
+  if (profile.archived && inp.active !== false) fail(`Il profilo «${profile.name}» è archiviato: scegline un altro oppure ripristinalo`);
   if (inp.id) {
     const before = one(db, 'SELECT * FROM users WHERE id = ?', inp.id);
     if (!before) fail('Utente non trovato', 404);
@@ -86,15 +91,39 @@ export function saveProfile(db: DB, user: User, inp: { id?: number; name: string
       const p = one(db, 'SELECT * FROM profiles WHERE id = ?', id);
       if (!p) fail('Profilo non trovato', 404);
       if (p.is_admin) fail('Il profilo amministratore ha sempre tutti i permessi');
+      if (one(db, 'SELECT 1 FROM profiles WHERE name = ? AND id <> ?', inp.name.trim(), id)) fail('Esiste già un profilo con questo nome');
       const before = all(db, 'SELECT perm FROM profile_permissions WHERE profile_id = ?', id).map((r) => r.perm).sort().join(',');
       run(db, 'UPDATE profiles SET name = ? WHERE id = ?', inp.name.trim(), id);
       run(db, 'DELETE FROM profile_permissions WHERE profile_id = ?', id);
       if (before !== [...perms].sort().join(',')) logChange(db, user, 'profiles', id, 'permissions', before, [...perms].sort().join(','));
     } else {
-      if (one(db, 'SELECT 1 FROM profiles WHERE name = ?', inp.name.trim())) fail('Profilo già esistente');
+      const same = one(db, 'SELECT archived FROM profiles WHERE name = ?', inp.name.trim());
+      if (same) fail(same.archived ? 'Esiste già un profilo archiviato con questo nome: ripristinalo oppure scegli un altro nome' : 'Esiste già un profilo con questo nome');
       id = insert(db, 'profiles', { name: inp.name.trim(), is_admin: 0 });
     }
     for (const p of perms) insert(db, 'profile_permissions', { profile_id: id, perm: p });
     return id;
   });
+}
+
+/**
+ * UTE-2: un profilo non si cancella, si archivia. Solo se nessun utente attivo lo usa;
+ * archiviato non compare più nella scelta del profilo. Si può ripristinare.
+ */
+export function setProfileArchived(db: DB, user: User, id: number, archived: boolean) {
+  requireAdmin(user);
+  const p = one(db, 'SELECT * FROM profiles WHERE id = ?', id);
+  if (!p) fail('Profilo non trovato', 404);
+  if (p.is_admin) fail('Il profilo amministratore non si archivia');
+  if (archived) {
+    const active = all(db, 'SELECT full_name FROM users WHERE profile_id = ? AND active = 1 ORDER BY full_name', id).map((u) => u.full_name);
+    if (active.length)
+      fail(`Il profilo «${p.name}» è usato da ${active.length === 1 ? 'un utente attivo' : `${active.length} utenti attivi`}: ${active.join(', ')}. Assegna loro un altro profilo (o disattivali), poi archivialo.`);
+  }
+  if (!!p.archived === archived) return { changed: false };
+  tx(db, () => {
+    run(db, 'UPDATE profiles SET archived = ? WHERE id = ?', archived ? 1 : 0, id);
+    logChange(db, user, 'profiles', id, 'archived', p.archived, archived ? 1 : 0);
+  });
+  return { changed: true };
 }

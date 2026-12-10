@@ -492,7 +492,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
               <Field label="Aggiungi un altro lotto padre della stessa varietà (es. vasi di colore diverso)" className="flex-1">
                 <Input placeholder="Codice o ultime cifre, es. 034-A" value={addCode} onChange={(e) => setAddCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && addCode.trim()) { e.preventDefault(); addParent(); } }} />
               </Field>
-              <Button onClick={addParent} disabled={!addCode.trim()} icon={<Plus size={15} />}>Aggiungi</Button>
+              <Button onClick={addParent} disabled={!addCode.trim()} icon={<Plus size={15} />}>Aggiungi lotto</Button>
             </div>
             {multi && <InfoBox>Con più padri nasce un solo figlio con un codice radice nuovo (R7).</InfoBox>}
           </section>
@@ -897,7 +897,7 @@ export function MergeModal({ lotIds, onClose, onDone }: { lotIds: number[]; onCl
           ))}
           <div className="flex items-end gap-2">
             <Field label="Aggiungi un lotto" className="flex-1"><Input placeholder="Codice o ultime cifre, es. 2609-012-A" value={addCode} onChange={(e) => setAddCode(e.target.value)} onKeyDown={(e) => { if (e.key === 'Enter' && addCode.trim()) { e.preventDefault(); add(); } }} /></Field>
-            <Button onClick={add} disabled={!addCode.trim()} icon={<Plus size={15} />}>Aggiungi</Button>
+            <Button onClick={add} disabled={!addCode.trim()} icon={<Plus size={15} />}>Aggiungi lotto</Button>
           </div>
           {problems && <InfoBox tone="amber">{problems}</InfoBox>}
           <Field label="Posizione del nuovo lotto"><DestSelect site={lots[0]?.site_code} value={location} onChange={setLocation} /></Field>

@@ -4,7 +4,8 @@ import { Plus, Package, ShoppingCart, Share2, ClipboardCheck } from 'lucide-reac
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, eur, eur3, date, today } from '../lib/format';
-import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Modal, Badge, cx, InfoBox } from '../components/ui';
+import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Modal, Badge, cx, InfoBox, Checkbox, RequiredNote } from '../components/ui';
+import { warehouseConfig, materialValue, MaterialField } from '../../../server/domain/materialFields';
 
 export default function Materials() {
   const { user, refreshMeta } = useAuth();
@@ -21,7 +22,10 @@ export default function Materials() {
         help={<ul>
           <li><b>A pezzo</b> (vasi, ciotole, vassoi, etichette): giacenza contata per sede. Si comprano a bancali e con <b>Distribuisci alle sedi</b> si dice quanti vanno a IT-001 e quanti a IT-002. Nel rinvaso i vasi escono da soli.</li>
           <li><b>Solo registro</b> (terriccio, concimi, fitosanitari): si registrano gli acquisti per vedere ogni quanto si ricompra e come cambia il prezzo. Non entrano nel costo dei lotti.</li>
+          <li>Ogni magazzino chiede solo i dati che servono: il diametro per vasi e ciotole, i fori per i vassoi, la confezione per terriccio e concimi.</li>
+          <li>L'<b>unità di misura</b> si sceglie quando crei il materiale e non si cambia: lo stesso prodotto in una confezione diversa è un altro materiale.</li>
           <li>L'amministratore può aggiungere altri magazzini.</li>
+          <li>Nei dati di prova i prodotti con «(demo)» nel nome sono esempi: sostituiteli con i vostri.</li>
         </ul>}
         actions={user?.is_admin && <Button icon={<Plus size={16} />} onClick={() => setAdd({ code: '', name: '', mode: 'registro' })}>Nuovo magazzino</Button>}
       />
@@ -40,13 +44,13 @@ export default function Materials() {
           ))}
         </div>
       )}
-      <InfoBox>Avvisi di riacquisto e costo degli sfusi sul lotto: non richiesti per ora (decisi il 3–4 dicembre).</InfoBox>
       {add && (
-        <Modal title="Nuovo magazzino materiali" onClose={() => setAdd(null)} footer={<><Button variant="ghost" onClick={() => setAdd(null)}>Annulla</Button><Button variant="primary" loading={busy} onClick={() => run(async () => { await api('/materials/warehouses', { body: add }); setAdd(null); reload(); refreshMeta(); toast('Magazzino creato'); })}>Crea</Button></>}>
+        <Modal title="Nuovo magazzino materiali" onClose={() => setAdd(null)} footer={<><Button variant="ghost" onClick={() => setAdd(null)}>Annulla</Button><Button variant="primary" loading={busy} onClick={() => run(async () => { await api('/materials/warehouses', { body: add }); setAdd(null); reload(); refreshMeta(); toast('Magazzino creato'); })}>Crea magazzino</Button></>}>
           <div className="grid grid-cols-2 gap-3">
-            <Field label="Nome"><Input value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value, code: add.code || e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '') })} /></Field>
-            <Field label="Codice"><Input value={add.code} onChange={(e) => setAdd({ ...add, code: e.target.value })} /></Field>
-            <Field label="Gestione" className="col-span-2"><Select value={add.mode} onChange={(e) => setAdd({ ...add, mode: e.target.value })}><option value="pezzo">A pezzo (giacenza contata per sede)</option><option value="registro">Solo registro acquisti</option></Select></Field>
+            <Field label="Nome" required><Input value={add.name} onChange={(e) => setAdd({ ...add, name: e.target.value, code: add.code || e.target.value.toLowerCase().replace(/[^a-z0-9]/g, '') })} /></Field>
+            <Field label="Codice" required hint="Lettere minuscole e numeri, senza spazi"><Input value={add.code} onChange={(e) => setAdd({ ...add, code: e.target.value })} /></Field>
+            <Field label="Gestione" className="col-span-2" required hint="I campi di un magazzino nuovo sono: confezione o formato e una descrizione libera."><Select value={add.mode} onChange={(e) => setAdd({ ...add, mode: e.target.value })}><option value="pezzo">A pezzo (giacenza contata per sede)</option><option value="registro">Solo registro acquisti</option></Select></Field>
+            <RequiredNote later={false} className="col-span-2" />
             <div className="col-span-2"><ErrorBox>{error}</ErrorBox></div>
           </div>
         </Modal>
@@ -65,7 +69,7 @@ function PurchaseModal({ material, onClose, onDone }: { material: any; onClose: 
     <Modal title={`Acquisto · ${material.description}`} onClose={onClose} width="max-w-2xl"
       footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={() => run(async () => { await api('/material-purchases', { body: { ...f, material_id: material.id, site_code: f.site_code || null } }); onDone(); })}>Registra acquisto</Button></>}>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
-        <Field label="Data"><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
+        <Field label="Data" required><Input type="date" value={f.date} onChange={(e) => setF({ ...f, date: e.target.value })} /></Field>
         <Field label="Fornitore"><Input list="sup" value={f.supplier} onChange={(e) => setF({ ...f, supplier: e.target.value })} /></Field>
         <Field label="DDT o fattura"><Input value={f.document} onChange={(e) => setF({ ...f, document: e.target.value })} /></Field>
         <datalist id="sup">{meta?.suppliers.map((s) => <option key={s} value={s} />)}</datalist>
@@ -77,19 +81,20 @@ function PurchaseModal({ material, onClose, onDone }: { material: any; onClose: 
           </>
         ) : (
           <>
-            <Field label="Quantità"><Input type="number" value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>
-            <Field label="Unità" hint="es. sacchi 70 L"><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} /></Field>
+            <Field label={`Quantità (${material.unit})`} required><Input type="number" min={0} value={f.qty} onChange={(e) => setF({ ...f, qty: e.target.value })} /></Field>
+            <div className="self-end pb-2 text-[12px] text-ink-3">L'unità è quella del materiale: {material.unit}.</div>
           </>
         )}
-        <Field label="Prezzo unitario (€)"><Input type="number" step="0.001" value={f.unit_price} onChange={(e) => setF({ ...f, unit_price: e.target.value })} /></Field>
+        <Field label={`Prezzo per ${piece ? 'pezzo' : 'unità'} (€)`} hint="Indica il prezzo unitario oppure il totale"><Input type="number" step="0.001" value={f.unit_price} onChange={(e) => setF({ ...f, unit_price: e.target.value })} /></Field>
         <Field label="oppure totale (€)"><Input type="number" step="0.01" value={f.total} onChange={(e) => setF({ ...f, total: e.target.value })} /></Field>
-        <Field label="Sede" hint={piece ? 'Lascia vuoto per distribuire i bancali dopo' : undefined}>
+        <Field label="Sede" required={!piece} hint={piece ? 'Lascia «Da distribuire» per dividere i bancali tra le sedi dopo' : undefined}>
           <Select value={f.site_code} onChange={(e) => setF({ ...f, site_code: e.target.value })}>
             {piece && <option value="">Da distribuire</option>}
             {meta?.sites.map((s) => <option key={s.code}>{s.code}</option>)}
           </Select>
         </Field>
         <div className="col-span-full text-[13px] text-ink-2 num">Totale: {n(qty)} {f.unit} {f.unit_price && `· ${eur(qty * Number(f.unit_price))}`}</div>
+        <RequiredNote later={false} className="col-span-full" />
         <div className="col-span-full"><ErrorBox>{error}</ErrorBox></div>
       </div>
     </Modal>
@@ -113,23 +118,44 @@ function DistributeModal({ purchase, onClose, onDone }: { purchase: any; onClose
   );
 }
 
-function MaterialForm({ warehouse, initial, onClose, onDone }: any) {
-  const [f, setF] = useState<any>(initial ?? { warehouse_code: warehouse.code, description: '', diameter: '', color: '', unit: warehouse.mode === 'pezzo' ? 'pz' : '' });
+/** MAT-1: i campi vengono dalla configurazione del magazzino (server/domain/materialFields.ts) */
+function MaterialForm({ warehouse, initial, onClose, onDone }: { warehouse: { code: string; name: string; mode: string; is_pot?: number }; initial?: any; onClose: () => void; onDone: () => void }) {
+  const cfg = warehouseConfig(warehouse);
+  const [f, setF] = useState<any>(() => initial
+    ? { ...initial, ...Object.fromEntries(cfg.fields.map((x) => [x.key, materialValue(initial, x.key) ?? ''])) }
+    : { warehouse_code: warehouse.code, description: '', unit: '', ...Object.fromEntries(cfg.fields.map((x) => [x.key, ''])) });
   const { busy, error, run } = useAction();
+  const save = () => run(async () => { initial ? await api(`/materials/${initial.id}`, { method: 'PUT', body: f }) : await api('/materials', { body: f }); onDone(); });
   return (
-    <Modal title={initial ? 'Modifica materiale' : `Nuovo materiale · ${warehouse.name}`} onClose={onClose}
-      footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={() => run(async () => { initial ? await api(`/materials/${initial.id}`, { method: 'PUT', body: f }) : await api('/materials', { body: f }); onDone(); })}>Salva</Button></>}>
+    <Modal title={initial ? `Modifica ${initial.description}` : `Nuovo materiale · ${warehouse.name}`} onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={save}>Salva materiale</Button></>}>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Descrizione" className="col-span-2"><Input value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={warehouse.is_pot ? 'es. Vaso ø14 grigio' : ''} /></Field>
-        {warehouse.is_pot ? <Field label="Diametro (cm)"><Input type="number" step="0.5" value={f.diameter ?? ''} onChange={(e) => setF({ ...f, diameter: e.target.value })} /></Field> : null}
-        <Field label="Colore"><Input value={f.color ?? ''} onChange={(e) => setF({ ...f, color: e.target.value })} /></Field>
-        <Field label="Unità"><Input value={f.unit ?? ''} onChange={(e) => setF({ ...f, unit: e.target.value })} /></Field>
-        {initial && <label className="col-span-2 flex items-center gap-2 text-sm"><input type="checkbox" checked={!!f.archived} onChange={(e) => setF({ ...f, archived: e.target.checked })} /> Archiviato</label>}
+        <Field label="Nome" className="col-span-2" required hint="Come lo riconoscete in magazzino"><Input autoFocus value={f.description} onChange={(e) => setF({ ...f, description: e.target.value })} placeholder={warehouse.is_pot ? 'es. Vaso ø14 grigio' : warehouse.code === 'etichette' ? 'es. Etichette 3×8 – blocco 3000' : ''} /></Field>
+        {cfg.fields.map((x) => (
+          <Field key={x.key} label={x.label} required={x.required} hint={x.hint} className={x.wide ? 'col-span-2' : undefined}>
+            <Input type={x.type === 'number' ? 'number' : 'text'} step={x.type === 'number' ? 'any' : undefined} min={x.type === 'number' ? 0 : undefined} placeholder={x.placeholder} value={f[x.key] ?? ''} onChange={(e) => setF({ ...f, [x.key]: e.target.value })} />
+          </Field>
+        ))}
+        {cfg.unit && (
+          initial
+            ? <Field label="Unità di misura" hint="Si sceglie alla creazione e non si cambia. Per una confezione diversa crea un altro materiale."><Input value={initial.unit} disabled /></Field>
+            : <Field label="Unità di misura" hint={cfg.unitHint}><Input value={f.unit} onChange={(e) => setF({ ...f, unit: e.target.value })} placeholder="es. sacchi 70 L" /></Field>
+        )}
+        {!cfg.unit && <p className="col-span-2 text-[12px] text-ink-3">Si conta a pezzi (pz).</p>}
+        {initial && <div className="col-span-2"><Checkbox checked={!!f.archived} onChange={(v) => setF({ ...f, archived: v })} label="Archiviato (non compare più nelle scelte)" /></div>}
+        <RequiredNote className="col-span-2" />
         <div className="col-span-2"><ErrorBox>{error}</ErrorBox></div>
       </div>
     </Modal>
   );
 }
+
+/** Valore di un campo in tabella, con la sua unità */
+const cell = (m: any, x: MaterialField) => {
+  const v = materialValue(m, x.key);
+  if (v == null || v === '') return '–';
+  return typeof v === 'number' ? `${String(v).replace('.', ',')}${x.suffix ? ' ' + x.suffix : ''}` : v;
+};
 
 export function MaterialWarehouse() {
   const { code } = useParams();
@@ -141,6 +167,8 @@ export function MaterialWarehouse() {
   const [modal, setModal] = useState<any>(null);
   if (!w) return <div className="p-6">Magazzino non trovato</div>;
   const piece = w.mode === 'pezzo';
+  // Solo le colonne pertinenti: quelle del magazzino che hanno almeno un valore
+  const cols = warehouseConfig(w).fields.filter((x) => x.column && (data ?? []).some((m) => cell(m, x) !== '–'));
   const done = (msg: string) => { setModal(null); reload(); refreshMeta(); toast(msg); };
   return (
     <div className="mx-auto max-w-[1300px] px-4 pb-12 pt-2 sm:px-6 lg:px-8">
@@ -149,19 +177,18 @@ export function MaterialWarehouse() {
       <div className="overflow-x-auto rounded-[20px] bg-white shadow-[var(--shadow-card)]">
         {loading && !data ? <Loading /> : !data?.length ? <Empty>Nessun materiale</Empty> : (
           <table className="w-full text-[13px]">
-            <thead><tr><Th>Materiale</Th>{w.is_pot ? <Th className="text-right">ø</Th> : null}<Th>Colore</Th>{piece && meta!.sites.map((s) => <Th key={s.code} className="text-right">{s.code}</Th>)}{piece && <Th className="text-right">Da distribuire</Th>}<Th className="text-right">Ultimo prezzo</Th><Th>Ultimo acquisto</Th><Th /></tr></thead>
+            <thead><tr><Th>Materiale</Th>{cols.map((x) => <Th key={x.key} className={x.type === 'number' ? 'text-right' : undefined}>{x.column}</Th>)}{piece && meta!.sites.map((s) => <Th key={s.code} className="text-right">{s.code} (pz)</Th>)}{piece && <Th className="text-right">Da distribuire</Th>}<Th className="text-right">Ultimo prezzo</Th><Th>Ultimo acquisto</Th><Th /></tr></thead>
             <tbody>
               {data.map((m) => (
                 <tr key={m.id} className={cx('cursor-pointer hover:bg-paper', m.archived && 'opacity-50')} onClick={() => nav(`/materiali/m/${m.id}`)}>
-                  <Td className="font-medium">{m.description}<div className="text-[11.5px] text-ink-3">{m.unit}</div></Td>
-                  {w.is_pot ? <Td className="text-right num">{String(m.diameter ?? '').replace('.', ',')}</Td> : null}
-                  <Td>{m.color ?? '–'}</Td>
+                  <Td className="min-w-[160px] font-medium">{m.description}<div className="text-[11.5px] text-ink-3">{m.unit}</div></Td>
+                  {cols.map((x) => <Td key={x.key} className={cx('whitespace-nowrap', x.type === 'number' && 'text-right num', x.wide && 'max-w-xs truncate')}>{cell(m, x)}</Td>)}
                   {piece && meta!.sites.map((s) => <Td key={s.code} className={cx('text-right num font-medium', m.stock[s.code] < 0 && 'text-rust')}>{n(m.stock[s.code])}</Td>)}
                   {piece && <Td className="text-right num">{m.undistributed ? n(m.undistributed) : '–'}</Td>}
                   <Td className="text-right num">{eur3(m.last_price)}</Td>
                   <Td className="num">{date(m.last_purchase)}</Td>
                   <Td className="text-right" >
-                    {can('materiali') && <Button size="sm" icon={<ShoppingCart size={13} />} onClick={(e) => { e.stopPropagation(); setModal({ t: 'buy', m }); }}>Acquisto</Button>}
+                    {can('materiali') && <Button size="sm" icon={<ShoppingCart size={13} />} aria-label={`Registra un acquisto di ${m.description}`} title="Registra un acquisto" onClick={(e) => { e.stopPropagation(); setModal({ t: 'buy', m }); }}>Acquisto</Button>}
                   </Td>
                 </tr>
               ))}
@@ -218,6 +245,7 @@ export function MaterialDetail() {
   return (
     <div className="mx-auto max-w-[1300px] px-4 pb-12 pt-2 sm:px-6 lg:px-8">
       <PageHeader crumbs={<><Link to="/materiali" className="hover:underline">Magazzini materiali</Link> / <Link to={`/materiali/${m.warehouse_code}`} className="hover:underline">{m.warehouse_name}</Link></>} title={m.description}
+        sub={[...warehouseConfig({ code: m.warehouse_code, mode: m.mode }).fields.filter((x) => cell(m, x) !== '–').map((x) => `${x.label.replace(/ \(cm\)$/, '')}: ${cell(m, x)}`), `unità: ${m.unit}`].join(' · ')}
         actions={can('materiali') && <><Button onClick={() => setModal({ t: 'edit' })}>Modifica</Button><Button variant="primary" icon={<ShoppingCart size={15} />} onClick={() => setModal({ t: 'buy' })}>Registra acquisto</Button></>} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
         {piece && meta!.sites.map((s) => <div key={s.code} className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Giacenza {s.code}</div><div className={cx('num text-xl font-semibold', m.stock[s.code] < 0 && 'text-rust')}>{n(m.stock[s.code])} {m.unit}</div></div>)}
@@ -261,8 +289,8 @@ export function MaterialDetail() {
             <Card title="Rettifica giacenza">
               <div className="space-y-3">
                 <Field label="Sede"><Select value={adj.site_code} onChange={(e) => setAdj({ ...adj, site_code: e.target.value })}>{meta!.sites.map((s) => <option key={s.code}>{s.code}</option>)}</Select></Field>
-                <Field label="Pezzi contati"><Input type="number" value={adj.counted} onChange={(e) => setAdj({ ...adj, counted: e.target.value })} /></Field>
-                <Button icon={<ClipboardCheck size={15} />} loading={act.busy} onClick={() => act.run(async () => { const r = await api(`/materials/${m.id}/adjust`, { body: adj }); toast(`Rettifica ${r.diff > 0 ? '+' : ''}${r.diff}`); setAdj({ ...adj, counted: '' }); reload(); })}>Registra</Button>
+                <Field label="Pezzi contati" required><Input type="number" value={adj.counted} onChange={(e) => setAdj({ ...adj, counted: e.target.value })} /></Field>
+                <Button icon={<ClipboardCheck size={15} />} loading={act.busy} onClick={() => act.run(async () => { const r = await api(`/materials/${m.id}/adjust`, { body: adj }); toast(r.diff ? `Giacenza corretta: ${r.diff > 0 ? '+' : ''}${n(r.diff)} ${m.unit}` : 'Il conteggio coincide con la giacenza: nessuna correzione'); setAdj({ ...adj, counted: '' }); reload(); })}>Registra conteggio</Button>
                 <ErrorBox>{act.error}</ErrorBox>
               </div>
             </Card>

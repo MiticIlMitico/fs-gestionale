@@ -70,23 +70,23 @@ function seedDemoInner(db: DB) {
 
   const loc = (site: string, code: string) => one(db, 'SELECT id FROM locations WHERE site_code = ? AND code = ? AND parent_id IS NULL', site, code).id as number;
 
-  // Materiali
-  const m = (warehouse_code: string, description: string, diameter: number | null, color: string | null, unit = 'pz') =>
-    saveMaterial(db, admin, { warehouse_code, description, diameter, color, unit }) as number;
-  const pot55 = m('vasi', 'Vaso ø5,5 nero', 5.5, 'nero');
-  const pot9 = m('vasi', 'Vaso ø9 nero', 9, 'nero');
-  const pot14g = m('vasi', 'Vaso ø14 grigio', 14, 'grigio');
-  const pot14r = m('vasi', 'Vaso ø14 rosso', 14, 'rosso');
-  const pot19 = m('vasi', 'Vaso ø19 grigio', 19, 'grigio');
-  const pot24 = m('vasi', 'Vaso ø24 terracotta', 24, 'terracotta');
-  const bowl20 = m('ciotole', 'Ciotola ø20 terracotta', 20, 'terracotta');
-  m('ciotole', 'Ciotola ø25 grigia', 25, 'grigio');
-  const tray9 = m('vassoi', 'Vassoio 12 fori per ø9', null, 'nero');
-  m('vassoi', 'Vassoio 6 fori per ø14', null, 'nero');
-  const label = m('etichette', 'Etichetta lotto 10×5 cm resistente', null, 'bianco');
-  const soil = m('terriccio', 'Terriccio professionale torba bionda', null, null, 'sacchi 70 L');
-  const fert = m('concimi', 'Concime a lenta cessione 15-9-12', null, null, 'sacchi 25 kg');
-  const phyto = m('fitosanitari', 'Fungicida rameico', null, null, 'flaconi 1 L');
+  // Materiali (MAT-1: i campi dipendono dal magazzino; MAT-2: nomi generici, chiaramente di esempio)
+  const m = (warehouse_code: string, description: string, fields: Record<string, any> = {}, unit?: string) =>
+    saveMaterial(db, admin, { warehouse_code, description, ...fields, unit }) as number;
+  const pot55 = m('vasi', 'Vaso ø5,5 nero', { diameter: 5.5, color: 'nero', material: 'plastica' });
+  const pot9 = m('vasi', 'Vaso ø9 nero', { diameter: 9, color: 'nero', material: 'plastica' });
+  const pot14g = m('vasi', 'Vaso ø14 grigio', { diameter: 14, color: 'grigio', material: 'plastica' });
+  const pot14r = m('vasi', 'Vaso ø14 rosso', { diameter: 14, color: 'rosso', material: 'plastica' });
+  const pot19 = m('vasi', 'Vaso ø19 grigio', { diameter: 19, color: 'grigio', material: 'plastica' });
+  const pot24 = m('vasi', 'Vaso ø24 terracotta', { diameter: 24, color: 'terracotta', material: 'plastica' });
+  const bowl20 = m('ciotole', 'Ciotola ø20 terracotta', { diameter: 20, color: 'terracotta', material: 'plastica' });
+  m('ciotole', 'Ciotola ø25 grigia', { diameter: 25, color: 'grigio', material: 'plastica' });
+  const tray9 = m('vassoi', 'Vassoio 12 fori per ø9', { holes: 12, pot_diameter: 9 });
+  m('vassoi', 'Vassoio 6 fori per ø14', { holes: 6, pot_diameter: 14 });
+  const label = m('etichette', 'Etichetta lotto 10×5 cm', { format: '10×5 cm' });
+  const soil = m('terriccio', 'Terriccio di esempio (demo)', { package: 'sacco 70 L' }, 'sacchi 70 L');
+  const fert = m('concimi', 'Concime di esempio (demo)', { package: 'sacco 25 kg' }, 'sacchi 25 kg');
+  const phyto = m('fitosanitari', 'Prodotto fitosanitario di esempio (demo)', { package: 'flacone 1 L', active_ingredient: 'esempio' }, 'flaconi 1 L');
 
   const buyPallets = (date: string, material: number, pallets: number, ppp: number, price: number, split: [number, number], supplier: string) => {
     const id = addPurchase(db, admin, { date, supplier, material_id: material, pallets, pcs_per_pallet: ppp, unit_price: price, document: `DDT ${supplier.slice(0, 3).toUpperCase()}-${Math.floor(rnd() * 900 + 100)}` }) as number;

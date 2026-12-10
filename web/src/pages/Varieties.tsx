@@ -4,13 +4,18 @@ import { PhotoGallery } from '../components/Photos';
 import { useAuth } from '../lib/auth';
 import { invalidate } from '../lib/cache';
 import { api } from '../lib/api';
-import { useFetch, PageHeader, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Modal, Textarea } from '../components/ui';
+import { useFetch, PageHeader, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Modal, Textarea, RequiredNote } from '../components/ui';
 
-function VarietyForm({ initial, onClose, onSaved }: { initial?: any; onClose: () => void; onSaved: () => void }) {
+/**
+ * Modulo varietà. Con `quick` è il mini-modulo aperto da «+ Nuova varietà…» in Nuovo articolo (ART-1):
+ * solo i dati obbligatori, il resto si completa dopo dalla pagina Varietà.
+ */
+export function VarietyForm({ initial, onClose, onSaved, quick, prefill }: { initial?: any; onClose: () => void; onSaved: (code: string) => void; quick?: boolean; prefill?: string }) {
   const isNew = !initial;
-  const [f, setF] = useState<any>(initial ?? { code: '', botanical_name: '', name_it: '', family: '', names: {}, usual_origin: '', environment: '', exposure: '', photos: [] });
+  const [f, setF] = useState<any>(initial ?? { code: '', botanical_name: prefill ?? '', name_it: '', family: '', names: {}, usual_origin: '', environment: '', exposure: '', photos: [] });
   const [sug, setSug] = useState<any>(null);
   const { busy, error, run } = useAction();
+  const families = useFetch<any[]>(isNew ? '/varieties' : null);
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
   useEffect(() => {
     if (!isNew || f.botanical_name.trim().split(/\s+/).length < 2) return;
@@ -18,28 +23,37 @@ function VarietyForm({ initial, onClose, onSaved }: { initial?: any; onClose: ()
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [f.botanical_name]);
+  const save = () => run(async () => {
+    const r = isNew ? await api<{ code: string }>('/varieties', { body: f }) : await api<{ code: string }>(`/varieties/${initial.code}`, { method: 'PUT', body: f });
+    invalidate('/articles');
+    onSaved(r.code);
+  });
   return (
-    <Modal title={isNew ? 'Nuova varietà' : `Modifica ${initial.code}`} onClose={onClose} width="max-w-2xl"
-      footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={() => run(async () => { isNew ? await api('/varieties', { body: f }) : await api(`/varieties/${initial.code}`, { method: 'PUT', body: f }); invalidate('/articles'); onSaved(); })}>Salva</Button></>}>
+    <Modal title={isNew ? 'Nuova varietà' : `Modifica ${initial.code}`} sub={quick ? 'Bastano questi quattro dati. Lingue, note colturali e foto le aggiungi dopo dalla pagina Varietà.' : undefined} onClose={onClose} width={quick ? 'max-w-lg' : 'max-w-2xl'}
+      footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={save}>{quick ? 'Salva e usa nell\'articolo' : 'Salva varietà'}</Button></>}>
       <div className="grid grid-cols-2 gap-3">
-        <Field label="Nome botanico (genere e specie)" className="col-span-2"><Input autoFocus value={f.botanical_name} onChange={(e) => set('botanical_name', e.target.value)} placeholder="es. Ficus benjamina" /></Field>
-        <Field label="Codice varietà" hint={sug?.taken ? `${sug.code} è già usato: scegline un altro (es. cambia l'ultima lettera)` : '3 lettere del genere + 3 della specie'} error={sug?.taken && f.code === sug.code ? `${sug.code} è già usato da un'altra varietà: cambia una lettera, ad esempio l'ultima` : null}>
+        <Field label="Nome botanico (genere e specie)" className="col-span-2" required><Input autoFocus value={f.botanical_name} onChange={(e) => set('botanical_name', e.target.value)} placeholder="es. Ficus benjamina" /></Field>
+        <Field label="Codice varietà" required hint={sug?.taken ? `${sug.code} è già usato: scegline un altro (es. cambia l'ultima lettera)` : '3 lettere del genere + 3 della specie, proposto dal programma'} error={sug?.taken && f.code === sug.code ? `${sug.code} è già usato da un'altra varietà: cambia una lettera, ad esempio l'ultima` : null}>
           <Input disabled={!isNew} maxLength={6} className="font-mono uppercase" value={f.code} onChange={(e) => { set('code', e.target.value.toUpperCase()); set('_codeTouched', true); }} />
         </Field>
-        <Field label="Famiglia / gruppo merceologico"><Input value={f.family} onChange={(e) => set('family', e.target.value)} /></Field>
-        <Field label="Nome commerciale italiano"><Input value={f.name_it} onChange={(e) => set('name_it', e.target.value)} /></Field>
-        <Field label="Nome inglese"><Input value={f.names?.en ?? ''} onChange={(e) => set('names', { ...f.names, en: e.target.value })} /></Field>
-        <Field label="Nome tedesco"><Input value={f.names?.de ?? ''} onChange={(e) => set('names', { ...f.names, de: e.target.value })} /></Field>
-        <Field label="Nome francese"><Input value={f.names?.fr ?? ''} onChange={(e) => set('names', { ...f.names, fr: e.target.value })} /></Field>
-        <Field label="Origine abituale"><Select value={f.usual_origin ?? ''} onChange={(e) => set('usual_origin', e.target.value)}><option value="">–</option><option value="talea">Talea propria</option><option value="acquisto">Acquisto</option><option value="entrambe">Entrambe</option></Select></Field>
-        <Field label="Temperatura minima (°C)"><Input type="number" value={f.min_temp ?? ''} onChange={(e) => set('min_temp', e.target.value)} /></Field>
-        <Field label="Esposizione"><Select value={f.exposure ?? ''} onChange={(e) => set('exposure', e.target.value)}><option value="">–</option><option value="sole">Sole</option><option value="mezz'ombra">Mezz'ombra</option><option value="ombra">Ombra</option></Select></Field>
-        <Field label="Coltivazione"><Select value={f.environment ?? ''} onChange={(e) => set('environment', e.target.value)}><option value="">–</option><option value="serra">Serra</option><option value="esterno">Esterno</option></Select></Field>
-        <Field label="Note colturali" className="col-span-2"><Textarea value={f.notes ?? ''} onChange={(e) => set('notes', e.target.value)} placeholder="Es. teme i ristagni, potare a marzo…" /></Field>
-        <div className="col-span-2">
-          <div className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Foto della varietà</div>
-          <PhotoGallery photos={f.photos ?? []} editable onChange={(p) => set('photos', p)} size="sm" />
-        </div>
+        <Field label="Famiglia / gruppo merceologico" required><Input list="variety-families" value={f.family} onChange={(e) => set('family', e.target.value)} /></Field>
+        <datalist id="variety-families">{[...new Set((families.data ?? []).map((v) => v.family))].sort().map((x) => <option key={x} value={x} />)}</datalist>
+        <Field label="Nome commerciale italiano" required className={quick ? 'col-span-2' : undefined}><Input value={f.name_it} onChange={(e) => set('name_it', e.target.value)} placeholder="es. Olivo" /></Field>
+        {!quick && <>
+          <Field label="Nome inglese"><Input value={f.names?.en ?? ''} onChange={(e) => set('names', { ...f.names, en: e.target.value })} /></Field>
+          <Field label="Nome tedesco"><Input value={f.names?.de ?? ''} onChange={(e) => set('names', { ...f.names, de: e.target.value })} /></Field>
+          <Field label="Nome francese"><Input value={f.names?.fr ?? ''} onChange={(e) => set('names', { ...f.names, fr: e.target.value })} /></Field>
+          <Field label="Origine abituale"><Select value={f.usual_origin ?? ''} onChange={(e) => set('usual_origin', e.target.value)}><option value="">–</option><option value="talea">Talea propria</option><option value="acquisto">Acquisto</option><option value="entrambe">Entrambe</option></Select></Field>
+          <Field label="Temperatura minima (°C)"><Input type="number" value={f.min_temp ?? ''} onChange={(e) => set('min_temp', e.target.value)} /></Field>
+          <Field label="Esposizione"><Select value={f.exposure ?? ''} onChange={(e) => set('exposure', e.target.value)}><option value="">–</option><option value="sole">Sole</option><option value="mezz'ombra">Mezz'ombra</option><option value="ombra">Ombra</option></Select></Field>
+          <Field label="Coltivazione"><Select value={f.environment ?? ''} onChange={(e) => set('environment', e.target.value)}><option value="">–</option><option value="serra">Serra</option><option value="esterno">Esterno</option></Select></Field>
+          <Field label="Note colturali" className="col-span-2"><Textarea value={f.notes ?? ''} onChange={(e) => set('notes', e.target.value)} placeholder="Es. teme i ristagni, potare a marzo…" /></Field>
+          <div className="col-span-2">
+            <div className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Foto della varietà</div>
+            <PhotoGallery photos={f.photos ?? []} editable onChange={(p) => set('photos', p)} size="sm" />
+          </div>
+        </>}
+        <RequiredNote className="col-span-2" />
         <div className="col-span-2"><ErrorBox>{error}</ErrorBox></div>
       </div>
     </Modal>

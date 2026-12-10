@@ -265,7 +265,7 @@ export default function LotDetail() {
             <Card title="Aggiungi nota">
               <Textarea value={note} onChange={(e) => setNote(e.target.value)} placeholder="Tutto ciò che è utile sapere. Le note non si cancellano: si aggiungono." />
               <div className="mt-2 flex gap-2">
-                <Button variant="primary" loading={act.busy} disabled={!note.trim()} onClick={() => act.run(async () => { await api(`/lots/${lot.id}/notes`, { body: { text: note } }); setNote(''); reload(); })}>Aggiungi</Button>
+                <Button variant="primary" loading={act.busy} disabled={!note.trim()} onClick={() => act.run(async () => { await api(`/lots/${lot.id}/notes`, { body: { text: note } }); setNote(''); reload(); })}>Aggiungi nota</Button>
                 <label className="inline-flex h-9 cursor-pointer items-center gap-1.5 rounded-md bg-white px-3 text-sm ring-1 ring-line-strong hover:bg-paper-2">
                   <ImagePlus size={15} /> Foto
                   <input type="file" accept="image/*" capture="environment" className="hidden" onChange={(e) => e.target.files?.[0] && act.run(async () => { const url = await uploadImage(e.target.files![0]); await api(`/lots/${lot.id}/notes`, { body: { text: note, photo: url } }); setNote(''); reload(); toast('Foto aggiunta'); })} />
@@ -343,7 +343,7 @@ export default function LotDetail() {
                     <Field label="Al mese"><Input type="month" value={fc.period_to} onChange={(e) => setFc({ ...fc, period_to: e.target.value })} /></Field>
                   </div>
                   <Field label="Cliente o mercato (facoltativo)"><Input value={fc.customer_market} onChange={(e) => setFc({ ...fc, customer_market: e.target.value })} /></Field>
-                  <Button variant="primary" loading={act.busy} onClick={() => act.run(async () => { await api(`/lots/${lot.id}/forecasts`, { body: fc }); setFc({ qty: '', period_from: '', period_to: '', customer_market: '' }); reload(); })}>Aggiungi</Button>
+                  <Button variant="primary" loading={act.busy} onClick={() => act.run(async () => { await api(`/lots/${lot.id}/forecasts`, { body: fc }); setFc({ qty: '', period_from: '', period_to: '', customer_market: '' }); reload(); })}>Aggiungi previsione</Button>
                   <ErrorBox>{act.error}</ErrorBox>
                 </div>
               </Card>

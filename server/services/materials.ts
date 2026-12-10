@@ -3,6 +3,9 @@ import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, requireAdmin, fail } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
 import { checkDate, nowIso, lastPrice, materialStock, logChange } from './core.js';
+import { warehouseConfig, normalizeMaterialFields } from '../domain/materialFields.js';
+
+const parseAttrs = (m: any) => ({ ...m, attrs: JSON.parse(m.attrs || '{}') });
 
 export const DEFAULT_WAREHOUSES = [
   { code: 'vasi', name: 'Vasi', mode: 'pezzo', sort: 1, is_pot: 1 },
@@ -45,7 +48,7 @@ export function listMaterials(db: DB, warehouse?: string) {
   const rows = warehouse
     ? all(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.warehouse_code = ? ORDER BY m.archived, m.diameter, m.description', warehouse)
     : all(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code ORDER BY w.sort, m.diameter, m.description');
-  return rows.map((m) => ({
+  return rows.map(parseAttrs).map((m) => ({
     ...m,
     last_price: round2(lastPrice(db, m.id) * 1000) / 1000,
     stock: Object.fromEntries(sites.map((s) => [s.code, materialStock(db, m.id, s.code)])),
@@ -67,25 +70,37 @@ export function saveMaterial(db: DB, user: User, inp: any) {
   requirePerm(user, 'materiali');
   const w = one(db, 'SELECT * FROM material_warehouses WHERE code = ?', inp.warehouse_code);
   if (!w) fail('Magazzino inesistente');
-  if (!inp.description?.trim()) fail('Descrizione obbligatoria');
-  const row = {
-    warehouse_code: w.code,
-    description: inp.description.trim(),
-    diameter: inp.diameter === '' || inp.diameter == null ? null : Number(inp.diameter),
-    color: inp.color?.trim() || null,
-    unit: inp.unit?.trim() || (w.mode === 'pezzo' ? 'pz' : 'unità'),
-    notes: inp.notes?.trim() || null,
-  };
-  if (w.is_pot && !row.diameter) fail('Vasi e ciotole: indicare il diametro');
+  if (!inp.description?.trim()) fail('Nome del materiale obbligatorio');
+  // MAT-1: i campi dipendono dal magazzino (configurazione unica in domain/materialFields)
+  const cfg = warehouseConfig(w);
+  const norm = normalizeMaterialFields(cfg, inp);
+  if ('error' in norm) return fail(norm.error!);
   if (inp.id) {
     const before = one(db, 'SELECT * FROM materials WHERE id = ?', inp.id);
     if (!before) fail('Materiale non trovato', 404);
-    run(db, 'UPDATE materials SET description=?, diameter=?, color=?, unit=?, notes=?, archived=? WHERE id=?', row.description, row.diameter, row.color, row.unit, row.notes, inp.archived ? 1 : 0, inp.id);
-    for (const k of ['description', 'diameter', 'color', 'unit'] as const)
-      if (String(before[k] ?? '') !== String((row as any)[k] ?? '')) logChange(db, user, 'materials', inp.id, k, before[k], (row as any)[k]);
+    if (before.warehouse_code !== w.code) fail('Un materiale non cambia magazzino: creane uno nuovo');
+    // D4: l'unità di misura si fissa alla creazione
+    if (inp.unit != null && String(inp.unit).trim() !== '' && String(inp.unit).trim() !== before.unit)
+      fail(`L'unità di misura (${before.unit}) si sceglie alla creazione e non si cambia: per una confezione diversa crea un altro materiale`);
+    // Gli attributi non previsti dal magazzino (dati vecchi) restano com'erano
+    const kept = Object.fromEntries(Object.entries(JSON.parse(before.attrs || '{}')).filter(([k]) => !cfg.fields.some((f) => f.key === k)));
+    const row: Record<string, any> = {
+      description: inp.description.trim(), diameter: before.diameter, color: before.color, ...norm.columns,
+      attrs: JSON.stringify({ ...kept, ...norm.attrs }),
+      notes: inp.notes?.trim() || null, archived: inp.archived ? 1 : 0,
+    };
+    tx(db, () => {
+      run(db, `UPDATE materials SET ${Object.keys(row).map((k) => `${k} = ?`).join(', ')} WHERE id = ?`, ...Object.values(row), inp.id);
+      for (const k of ['description', 'diameter', 'color', 'attrs', 'archived'])
+        if (String(before[k] ?? '') !== String(row[k] ?? '')) logChange(db, user, 'materials', inp.id, k, before[k], row[k]);
+    });
     return inp.id;
   }
-  return insert(db, 'materials', { ...row, created_at: nowIso() });
+  return insert(db, 'materials', {
+    warehouse_code: w.code, description: inp.description.trim(), diameter: null, color: null, ...norm.columns,
+    attrs: JSON.stringify(norm.attrs), unit: (cfg.unit && inp.unit?.trim()) || (w.mode === 'pezzo' ? 'pz' : 'unità'),
+    notes: inp.notes?.trim() || null, created_at: nowIso(),
+  });
 }
 
 /** Acquisto di materiale (registro acquisti). Per i materiali a pezzo con sede indicata la giacenza sale subito. */
@@ -113,7 +128,7 @@ export function addPurchase(
   if (site && !one(db, 'SELECT 1 FROM sites WHERE code = ?', site)) fail('Sede inesistente');
   return tx(db, () => {
     const id = insert(db, 'material_purchases', {
-      date, supplier: inp.supplier?.trim() || null, material_id: m.id, qty, unit: inp.unit?.trim() || m.unit, pallets, pcs_per_pallet: ppp,
+      date, supplier: inp.supplier?.trim() || null, material_id: m.id, qty, unit: m.unit /* D4: sempre l'unità del materiale */, pallets, pcs_per_pallet: ppp,
       unit_price: unitPrice, total, document: inp.document?.trim() || null, site_code: site, created_by: user.id, created_at: nowIso(),
     });
     if (m.mode === 'pezzo' && site)
@@ -190,7 +205,7 @@ export function materialDetail(db: DB, id: number) {
     id,
   );
   return {
-    ...m,
+    ...parseAttrs(m),
     last_price: lastPrice(db, id),
     stock: Object.fromEntries(sites.map((s) => [s.code, materialStock(db, id, s.code)])),
     undistributed: undistributed(db, id),

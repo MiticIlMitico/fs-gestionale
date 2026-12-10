@@ -6,7 +6,8 @@ import { useAuth } from '../lib/auth';
 import { invalidate } from '../lib/cache';
 import { api, uploadImage } from '../lib/api';
 import { n, dateTime } from '../lib/format';
-import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Badge, Modal, LotCode, cx } from '../components/ui';
+import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Badge, Modal, LotCode, cx, ComboBox, FormSection, RequiredNote } from '../components/ui';
+import { VarietyForm } from './Varieties';
 
 const FORMS = [['', 'Nessuna'], ['AL', 'AL · alberello'], ['CE', 'CE · cespuglio'], ['RI', 'RI · ricadente'], ['PI', 'PI · piramide'], ['SP', 'SP · spalliera'], ['CO', 'CO · colonna']];
 
@@ -33,12 +34,17 @@ function PhotoSlot({ url, label, onUpload, editable }: { url?: string; label: st
   );
 }
 
+const TECH_KEYS = ['pot_shape', 'volume_l', 'height_min', 'height_max', 'plant_form', 'plants_per_pot', 'weight_g', 'ean', 'pcs_tray', 'pcs_no_tray', 'pcs_cc'];
+
 function ArticleForm({ initial, onClose, onSaved }: { initial?: any; onClose: () => void; onSaved: (code: string) => void }) {
+  const { can } = useAuth();
+  const toast = useToast();
   const varieties = useFetch<any[]>('/varieties');
   const articles = useFetch<any[]>('/articles');
   const isNew = !initial;
   const [f, setF] = useState<any>(() => initial ?? { container: 'V', diameter: '', variety_code: '', form_suffix: '', status: 'attivo', pot_shape: 'tondo', plants_per_pot: 1, descriptions: {} });
   const [preview, setPreview] = useState<any>(null);
+  const [newVariety, setNewVariety] = useState<string | null>(null); // testo cercato, passato al mini-modulo
   const { busy, error, run } = useAction();
   const set = (k: string, v: any) => setF((x: any) => ({ ...x, [k]: v }));
   useEffect(() => {
@@ -49,27 +55,36 @@ function ArticleForm({ initial, onClose, onSaved }: { initial?: any; onClose: ()
   }, [f.container, f.diameter, f.variety_code, f.form_suffix]);
   const sameVar = (articles.data ?? []).filter((a) => a.variety_code === (f.variety_code || initial?.variety_code) && a.code !== initial?.code);
   const num = (k: string, label: string, hint?: string) => <Field label={label} hint={hint}><Input type="number" value={f[k] ?? ''} onChange={(e) => set(k, e.target.value)} /></Field>;
+  const techFilled = TECH_KEYS.filter((k) => f[k] != null && f[k] !== '' && !(isNew && ((k === 'pot_shape' && f[k] === 'tondo') || (k === 'plants_per_pot' && Number(f[k]) === 1)))).length;
   const submit = () => run(async () => {
     const r = isNew ? await api('/articles', { body: f }) : await api(`/articles/${initial.code}`, { method: 'PUT', body: f });
     invalidate('/articles');
     onSaved(r.code);
   });
+  const missing = isNew && (!f.variety_code ? 'Scegli la varietà' : !f.diameter ? 'Scrivi il diametro' : null);
   return (
+    <>
     <Modal title={isNew ? 'Nuovo articolo' : `Modifica ${initial.code}`} sub="Codice: contenitore + diametro in cm + codice varietà (es. V14-FICBEN, V05V5-FICBEN, C20-FICBEN)." onClose={onClose} width="max-w-3xl"
-      footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={submit} disabled={isNew && (!preview || preview.error || preview.exists)}>Salva</Button></>}>
+      footer={<>{missing && <span className="mr-auto text-[12.5px] text-ink-3">{missing} per comporre il codice</span>}<Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" loading={busy} onClick={submit} disabled={isNew && (!preview || preview.error || preview.exists)}>Salva articolo</Button></>}>
       <div className="space-y-4">
         {isNew && (
           <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-            <Field label="Varietà" className="col-span-2">
-              <Select value={f.variety_code} onChange={(e) => set('variety_code', e.target.value)}>
-                <option value="">Scegli…</option>
-                {varieties.data?.map((v) => <option key={v.code} value={v.code}>{v.code} · {v.botanical_name}</option>)}
-              </Select>
-            </Field>
-            <Field label="Contenitore"><Select value={f.container} onChange={(e) => set('container', e.target.value)}><option value="V">V · vaso</option><option value="C">C · ciotola</option></Select></Field>
-            <Field label="Diametro (cm)" hint="Es. 14 o 5,5"><Input type="number" step="0.5" value={f.diameter} onChange={(e) => set('diameter', e.target.value)} /></Field>
+            <div className="col-span-2 flex min-w-0 flex-col gap-1">
+              <label htmlFor="article-variety" className="text-[12.5px] font-semibold text-ink-2">Varietà<span aria-hidden="true" className="ml-0.5 text-rust">*</span><span className="sr-only"> (obbligatorio)</span></label>
+              <ComboBox
+                id="article-variety"
+                value={f.variety_code}
+                onChange={(v) => set('variety_code', v)}
+                placeholder={varieties.loading ? 'Caricamento…' : 'Cerca per nome o codice'}
+                options={(varieties.data ?? []).map((v) => ({ value: v.code, label: v.code, sub: v.botanical_name }))}
+                action={can('articoli') ? { label: (q) => <>+ Nuova varietà{q ? <> «{q}»</> : ''}…</>, onSelect: (q) => setNewVariety(q) } : undefined}
+              />
+              <span className="text-[12px] text-ink-3">Non c'è? In fondo all'elenco trovi «+ Nuova varietà…»</span>
+            </div>
+            <Field label="Contenitore" required><Select value={f.container} onChange={(e) => set('container', e.target.value)}><option value="V">V · vaso</option><option value="C">C · ciotola</option></Select></Field>
+            <Field label="Diametro (cm)" hint="Es. 14 o 5,5" required><Input type="number" step="0.5" min={0} value={f.diameter} onChange={(e) => set('diameter', e.target.value)} /></Field>
             <Field label="Suffisso di forma" hint="Solo se la stessa varietà nello stesso vaso si vende in forme diverse"><Select value={f.form_suffix} onChange={(e) => set('form_suffix', e.target.value)}>{FORMS.map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select></Field>
-            <div className="col-span-2 self-end pb-2 text-sm md:col-span-3">
+            <div className="col-span-2 self-end pb-2 text-sm md:col-span-3" aria-live="polite">
               {preview?.error ? <span className="text-rust">{preview.error}</span> : preview ? <>Codice: <span className="font-mono text-base font-semibold">{preview.code}</span> {preview.exists && <span className="text-rust">— esiste già</span>}</> : <span className="text-ink-3">Il codice si compone da solo</span>}
             </div>
           </div>
@@ -79,32 +94,40 @@ function ArticleForm({ initial, onClose, onSaved }: { initial?: any; onClose: ()
           <Field label="Descrizione inglese"><Input value={f.descriptions?.en ?? ''} onChange={(e) => set('descriptions', { ...f.descriptions, en: e.target.value })} /></Field>
           <Field label="Descrizione tedesca"><Input value={f.descriptions?.de ?? ''} onChange={(e) => set('descriptions', { ...f.descriptions, de: e.target.value })} /></Field>
         </div>
-        <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-3">Vaso e pianta</h3>
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Field label="Forma vaso"><Select value={f.pot_shape ?? ''} onChange={(e) => set('pot_shape', e.target.value)}><option value="tondo">Tondo</option><option value="quadro">Quadro</option></Select></Field>
-          {num('volume_l', 'Volume (L)')}
-          {num('height_min', 'Altezza min (cm)')}
-          {num('height_max', 'Altezza max (cm)')}
-          <Field label="Forma pianta"><Select value={f.plant_form ?? ''} onChange={(e) => set('plant_form', e.target.value)}><option value="">–</option>{['cespuglio', 'alberello', 'ricadente', 'piramide', 'spalliera', 'colonna'].map((x) => <option key={x}>{x}</option>)}</Select></Field>
-          {num('plants_per_pot', 'Piante per vaso')}
-          {num('weight_g', 'Peso medio (g)')}
-          <Field label="EAN"><Input value={f.ean ?? ''} onChange={(e) => set('ean', e.target.value)} /></Field>
-        </div>
-        <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-3">Unità di vendita</h3>
-        <div className="grid grid-cols-3 gap-3">
-          {num('pcs_tray', 'Pz per pianale con vassoio')}
-          {num('pcs_no_tray', 'Pz per pianale senza vassoio')}
-          {num('pcs_cc', 'Pz per carrello CC')}
-        </div>
+        <FormSection title="Dati tecnici (facoltativi)" sub={techFilled ? `${techFilled} compilati su ${TECH_KEYS.length}` : 'vaso, altezza, peso, pezzi per pianale e carrello'}>
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-3">Vaso e pianta</h3>
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+            <Field label="Forma vaso"><Select value={f.pot_shape ?? ''} onChange={(e) => set('pot_shape', e.target.value)}><option value="tondo">Tondo</option><option value="quadro">Quadro</option></Select></Field>
+            {num('volume_l', 'Volume (L)')}
+            {num('height_min', 'Altezza min (cm)')}
+            {num('height_max', 'Altezza max (cm)')}
+            <Field label="Forma pianta"><Select value={f.plant_form ?? ''} onChange={(e) => set('plant_form', e.target.value)}><option value="">–</option>{['cespuglio', 'alberello', 'ricadente', 'piramide', 'spalliera', 'colonna'].map((x) => <option key={x}>{x}</option>)}</Select></Field>
+            {num('plants_per_pot', 'Piante per vaso')}
+            {num('weight_g', 'Peso medio (g)')}
+            <Field label="EAN" hint="8 o 13 cifre"><Input inputMode="numeric" value={f.ean ?? ''} onChange={(e) => set('ean', e.target.value)} /></Field>
+          </div>
+          <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-3">Unità di vendita</h3>
+          <div className="grid grid-cols-3 gap-3">
+            {num('pcs_tray', 'Pz per pianale con vassoio')}
+            {num('pcs_no_tray', 'Pz per pianale senza vassoio')}
+            {num('pcs_cc', 'Pz per carrello CC')}
+          </div>
+        </FormSection>
         <h3 className="text-[12px] font-semibold uppercase tracking-wider text-ink-3">Ciclo (serve a proporre il rinvaso)</h3>
         <div className="grid grid-cols-3 gap-3">
           <Field label="Articolo di provenienza tipico"><Select value={f.prev_article ?? ''} onChange={(e) => set('prev_article', e.target.value)}><option value="">–</option>{sameVar.map((a) => <option key={a.code}>{a.code}</option>)}</Select></Field>
           <Field label="Articolo successivo tipico"><Select value={f.next_article ?? ''} onChange={(e) => set('next_article', e.target.value)}><option value="">–</option>{sameVar.map((a) => <option key={a.code}>{a.code}</option>)}</Select></Field>
           <Field label="Stato"><Select value={f.status} onChange={(e) => set('status', e.target.value)}><option value="attivo">Attivo</option><option value="fuori_produzione">Fuori produzione</option></Select></Field>
         </div>
+        {isNew && <RequiredNote />}
         <ErrorBox>{error}</ErrorBox>
       </div>
     </Modal>
+    {newVariety != null && (
+      <VarietyForm quick prefill={newVariety} onClose={() => { setNewVariety(null); document.getElementById('article-variety')?.focus(); }}
+        onSaved={(code) => { setNewVariety(null); varieties.reload(); set('variety_code', code); toast(`Varietà ${code} creata e scelta per l'articolo`); }} />
+    )}
+    </>
   );
 }
 
@@ -139,7 +162,7 @@ export default function Articles() {
       <div className="overflow-x-auto rounded-[20px] bg-white shadow-[var(--shadow-card)]">
         {loading && !data ? <Loading /> : !list.length ? <Empty>Nessun articolo</Empty> : (
           <table className="w-full text-[13px]">
-            <thead><tr><Th>Codice</Th><Th>Descrizione</Th><Th>Famiglia</Th><Th className="text-right">Altezza</Th><Th className="text-right">Pianale c/s vassoio</Th><Th className="text-right">CC</Th><Th className="text-right">Lotti</Th><Th className="text-right">Giacenza</Th><Th className="text-right">Disponibile</Th><Th>Stato</Th></tr></thead>
+            <thead><tr><Th>Codice</Th><Th>Descrizione</Th><Th>Famiglia</Th><Th className="text-right">Altezza (cm)</Th><Th className="text-right">Pz per pianale con/senza vassoio</Th><Th className="text-right">Pz per carrello</Th><Th className="text-right">Lotti aperti</Th><Th className="text-right">Giacenza (pz)</Th><Th className="text-right">Disponibile (pz)</Th><Th>Stato</Th></tr></thead>
             <tbody>
               {list.map((a) => (
                 <tr key={a.code} className="cursor-pointer hover:bg-paper" onClick={() => nav(`/articoli/${a.code}`)}>
@@ -223,7 +246,7 @@ export function ArticleDetail() {
         <Card title={`Lotti aperti (${lots.data?.length ?? 0})`} pad={false} className="lg:col-span-2">
           {!lots.data?.length ? <Empty>Nessun lotto aperto</Empty> : (
             <table className="w-full text-[13px]">
-              <thead><tr><Th>Lotto</Th><Th>Posizioni</Th><Th>Vaso</Th><Th className="text-right">Giacenza</Th><Th className="text-right">Disponibile</Th><Th>Stato</Th></tr></thead>
+              <thead><tr><Th>Lotto</Th><Th>Posizioni</Th><Th>Vaso</Th><Th className="text-right">Giacenza (pz)</Th><Th className="text-right">Disponibile (pz)</Th><Th>Stato</Th></tr></thead>
               <tbody>
                 {lots.data.map((l) => (
                   <tr key={l.id}>

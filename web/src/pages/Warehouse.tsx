@@ -348,7 +348,7 @@ export default function Warehouse() {
                     ))}
                     {!sel.location_id && <Th>Posizione</Th>}
                     <Th>Vaso</Th>
-                    <Th className="text-right">Disponibile</Th>
+                    <Th className="text-right">Disponibile (pz)</Th>
                     {can('vedi_costi') && <Th className="text-right">€/pz</Th>}
                   </tr>
                 </thead>

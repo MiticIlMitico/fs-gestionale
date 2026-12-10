@@ -6,6 +6,7 @@ import { n, eur, date, OP_LABEL, REASON_LABEL, monthLabel, plural, lotsPlants } 
 import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx, Button, useAction, useToast } from '../components/ui';
 import { PotPicker, defaultPotFor } from '../components/LotActions';
 import { api } from '../lib/api';
+import { WelcomeCard } from '../components/Welcome';
 
 // Palette validata (dataviz): carichi, vendite, scarti
 const SERIES = [
@@ -344,6 +345,7 @@ export default function Dashboard() {
   const todayLabel = new Date().toLocaleDateString('it-IT', { weekday: 'long', day: 'numeric', month: 'long' });
   return (
     <div className="mx-auto max-w-[1400px] px-4 pb-16 pt-2 sm:px-6 lg:px-8">
+      <WelcomeCard />
       {/* Banner */}
       <section className="hero-bg @container relative overflow-hidden rounded-[28px] p-5 shadow-[var(--shadow-card)] sm:p-8 lg:p-10">
         <div className="grid items-center gap-8 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)] @3xl:gap-10 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,500px)]">

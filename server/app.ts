@@ -154,6 +154,7 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.put('/users/:id', wrap((req) => ({ id: auth.saveUser(db, req.user, { ...req.body, id: id(req) }) })));
   r.post('/profiles', wrap((req) => ({ id: auth.saveProfile(db, req.user, req.body) })));
   r.put('/profiles/:id', wrap((req) => ({ id: auth.saveProfile(db, req.user, { ...req.body, id: id(req) }) })));
+  r.post('/profiles/:id/archive', wrap((req) => auth.setProfileArchived(db, req.user, id(req), req.body.archived !== false))); // UTE-2, solo amministratore
 
   // ---- Foto (da computer o telefono)
   r.post('/upload', wrap((req) => {

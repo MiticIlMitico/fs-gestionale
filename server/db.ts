@@ -182,7 +182,22 @@ export function openDb(file: string): DB {
   db.exec('PRAGMA foreign_keys = ON;');
   if (file !== ':memory:') db.exec('PRAGMA journal_mode = WAL;');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Aggiunge una colonna solo se manca: un database esistente continua ad aprirsi. */
+function addColumn(db: DB, table: string, column: string, def: string) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all() as { name: string }[];
+  if (!cols.some((c) => c.name === column)) db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${def}`);
+}
+
+/** Migrazioni compatibili (Fase 2): solo aggiunte, mai modifiche distruttive. */
+function migrate(db: DB) {
+  // MAT-1: attributi del materiale che dipendono dal magazzino (formato, confezione, principio attivo…)
+  addColumn(db, 'materials', 'attrs', "TEXT NOT NULL DEFAULT '{}'");
+  // UTE-2: i profili non si cancellano, si archiviano
+  addColumn(db, 'profiles', 'archived', 'INTEGER NOT NULL DEFAULT 0');
 }
 
 /** Esegue fn in una transazione IMMEDIATE: un solo scrittore alla volta (R2). */

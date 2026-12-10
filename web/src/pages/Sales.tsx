@@ -4,7 +4,7 @@ import { useAuth } from '../lib/auth';
 import { useArticles } from '../lib/cache';
 import { api } from '../lib/api';
 import { n, date, today } from '../lib/format';
-import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, Th, Td, Loading, Empty, useFetch, Badge, Modal, Textarea, cx, InfoBox } from '../components/ui';
+import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, Th, Td, Loading, Empty, useFetch, Badge, Modal, Textarea, cx, InfoBox, RequiredNote } from '../components/ui';
 import { useNotifyClosed } from '../components/LotActions';
 import { proposeSaleAllocation, saleLineMismatch, reservedForOthers } from '../../../server/domain/sales';
 
@@ -62,13 +62,13 @@ function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line;
   return (
     <div className="rounded-[20px] bg-white p-3 shadow-[var(--shadow-card)]">
       <div className="flex flex-wrap items-end gap-2">
-        <Field label={`Riga ${index + 1} · codice articolo`} className="min-w-[260px] flex-1">
+        <Field label={`Riga ${index + 1} · codice articolo`} required className="min-w-[260px] flex-1">
           <Select value={line.article_code} onChange={(e) => load(e.target.value)}>
             <option value="">Scegli…</option>
             {articles?.filter((a) => a.stock > 0).map((a) => <option key={a.code} value={a.code}>{a.code} · disp. {n(a.stock - a.reserved)} pz</option>)}
           </Select>
         </Field>
-        <Field label="Quantità (pz)" className="w-28"><Input type="number" min={1} value={line.qty} onChange={(e) => onChange({ ...line, qty: e.target.value })} aria-describedby={mismatch ? errId : undefined} /></Field>
+        <Field label="Quantità (pz)" required className="w-28"><Input type="number" min={1} value={line.qty} onChange={(e) => onChange({ ...line, qty: e.target.value })} aria-describedby={mismatch ? errId : undefined} /></Field>
         <div className="flex flex-wrap items-center gap-1.5 pb-1">
           <Counter qty={qty} assigned={assigned} />
           {line.lots && line.lots.length > 0 && (
@@ -89,7 +89,7 @@ function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line;
           <p className="mt-3 text-[12px] text-ink-3">Proposta automatica: dal lotto più vecchio in poi, senza i lotti bloccati e senza toccare le prenotazioni di altri clienti. Puoi correggere i valori.</p>
           <div className="mt-1 overflow-x-auto">
             <table className="w-full text-[13px]">
-              <thead><tr><Th>Lotto</Th><Th>Nato il</Th><Th>Posizione</Th><Th className="text-right">Giacenza qui</Th><Th className="text-right">Disponibile lotto</Th><Th>Prenotazioni</Th><Th className="w-28">Da scalare</Th></tr></thead>
+              <thead><tr><Th>Lotto</Th><Th>Nato il</Th><Th>Posizione</Th><Th className="text-right">Giacenza qui (pz)</Th><Th className="text-right">Disponibile nel lotto (pz)</Th><Th>Prenotazioni</Th><Th className="w-28">Da scalare</Th></tr></thead>
               <tbody>
                 {line.lots.flatMap((l) =>
                   l.positions.map((p: any) => {
@@ -165,10 +165,10 @@ export default function Sales() {
       <InfoBox>Prezzi, listini e documenti fiscali appartengono al settore vendite (fuori da questa fase): qui si registra solo lo scarico del magazzino collegato al documento.</InfoBox>
       <Card title="Nuovo documento" className="mt-4">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-          <Field label="Tipo"><Select value={head.doc_type} onChange={(e) => setHead({ ...head, doc_type: e.target.value })}><option>DDT</option><option>Fattura</option></Select></Field>
-          <Field label="Numero"><Input value={head.number} onChange={(e) => setHead({ ...head, number: e.target.value })} /></Field>
-          <Field label="Data"><Input type="date" value={head.date} onChange={(e) => setHead({ ...head, date: e.target.value })} /></Field>
-          <Field label="Cliente"><Input list="cust" value={head.customer} onChange={(e) => setHead({ ...head, customer: e.target.value })} /></Field>
+          <Field label="Tipo" required><Select value={head.doc_type} onChange={(e) => setHead({ ...head, doc_type: e.target.value })}><option>DDT</option><option>Fattura</option></Select></Field>
+          <Field label="Numero" required><Input value={head.number} onChange={(e) => setHead({ ...head, number: e.target.value })} /></Field>
+          <Field label="Data" required><Input type="date" value={head.date} onChange={(e) => setHead({ ...head, date: e.target.value })} /></Field>
+          <Field label="Cliente" required><Input list="cust" value={head.customer} onChange={(e) => setHead({ ...head, customer: e.target.value })} /></Field>
           <datalist id="cust">{meta?.customers.map((c) => <option key={c} value={c} />)}</datalist>
         </div>
         <div className="mt-4 space-y-3">
@@ -181,6 +181,7 @@ export default function Sales() {
           {problems.length > 0 && <span className="ml-auto text-[12.5px] text-rust">Sistema {problems.length === 1 ? 'la riga segnata' : 'le righe segnate'} prima di emettere</span>}
           <Button variant="primary" className={problems.length ? '' : 'ml-auto'} size="lg" loading={busy} disabled={problems.length > 0} onClick={submit}>Emetti e scarica</Button>
         </div>
+        <RequiredNote later={false} className="mt-3" />
         <div className="mt-3"><ErrorBox>{error}</ErrorBox></div>
       </Card>
 

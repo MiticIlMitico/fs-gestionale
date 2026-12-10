@@ -99,14 +99,123 @@ export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLS
 );
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...p} className={cx(fieldCls(className), 'h-auto min-h-[72px] py-2', className)} />;
 
-export function Field({ label, hint, error, children, className }: { label: ReactNode; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string }) {
+/**
+ * Campo con etichetta. `required` mostra l'asterisco (ART-2): visivo per chi vede, «obbligatorio» letto dagli screen reader.
+ * Gli obbligatori devono corrispondere ai controlli del server. Accanto al modulo va messa <RequiredNote />.
+ */
+export function Field({ label, hint, error, children, className, required }: { label: ReactNode; hint?: ReactNode; error?: string | null; children: ReactNode; className?: string; required?: boolean }) {
   return (
     <label className={cx('flex min-w-0 flex-col gap-1', className)}>
-      <span className="text-[12.5px] font-semibold text-ink-2">{label}</span>
+      <span className="text-[12.5px] font-semibold text-ink-2">
+        {label}
+        {required && <><span aria-hidden="true" className="ml-0.5 text-rust">*</span><span className="sr-only"> (obbligatorio)</span></>}
+      </span>
       {children}
       {hint && !error && <span className="text-[12px] text-ink-3">{hint}</span>}
       {error && <span className="text-[12px] text-rust">{error}</span>}
     </label>
+  );
+}
+
+/**
+ * Nota che spiega l'asterisco (ART-2). Nelle anagrafiche (`later`) i campi facoltativi si completano dopo (D3);
+ * nelle operazioni (arrivo, vendita…) sono solo facoltativi.
+ */
+export function RequiredNote({ later = true, className }: { later?: boolean; className?: string }) {
+  return (
+    <p className={cx('text-[12px] text-ink-3', className)}>
+      <span aria-hidden="true" className="font-semibold text-rust">*</span> campo obbligatorio.{' '}
+      {later ? 'I campi senza * si possono completare dopo.' : 'Gli altri sono facoltativi.'}
+    </p>
+  );
+}
+
+/** Sezione richiudibile di un modulo (ART-3), chiusa all'inizio. Usa <details>: tastiera e screen reader funzionano da soli. */
+export function FormSection({ title, sub, children, defaultOpen = false }: { title: ReactNode; sub?: ReactNode; children: ReactNode; defaultOpen?: boolean }) {
+  return (
+    <details open={defaultOpen} className="group rounded-2xl bg-paper/70 ring-1 ring-line">
+      <summary className="flex cursor-pointer list-none items-center gap-2 rounded-2xl px-4 py-3 text-[13px] font-semibold text-ink hover:bg-paper focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lime/35 [&::-webkit-details-marker]:hidden">
+        <ChevronDown size={15} className="shrink-0 -rotate-90 text-ink-3 transition-transform group-open:rotate-0" />
+        <span>{title}</span>
+        {sub && <span className="ml-1 truncate text-[12px] font-normal text-ink-3">{sub}</span>}
+      </summary>
+      <div className="space-y-4 px-4 pb-4 pt-1">{children}</div>
+    </details>
+  );
+}
+
+/**
+ * Scelta da elenco con ricerca (ART-1). In fondo all'elenco può esserci un'azione («+ Nuova varietà…»)
+ * che riceve il testo cercato. Tastiera: frecce, Invio, Esc.
+ */
+export type ComboOption = { value: string; label: string; sub?: string };
+export function ComboBox({ value, onChange, options, placeholder, action, id, invalid }: {
+  value: string; onChange: (v: string) => void; options: ComboOption[]; placeholder?: string;
+  action?: { label: (q: string) => ReactNode; onSelect: (q: string) => void }; id?: string; invalid?: boolean;
+}) {
+  const selected = options.find((o) => o.value === value);
+  const [q, setQ] = useState('');
+  const [open, setOpen] = useState(false);
+  const [idx, setIdx] = useState(0);
+  const box = useRef<HTMLDivElement>(null);
+  const listId = (id ?? 'combo') + '-list';
+  const words = q.trim().toLowerCase().split(/\s+/).filter(Boolean);
+  const list = options.filter((o) => words.every((w) => `${o.label} ${o.sub ?? ''}`.toLowerCase().includes(w))).slice(0, 50);
+  const total = list.length + (action ? 1 : 0);
+  useEffect(() => {
+    const h = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) { setOpen(false); setQ(''); } };
+    document.addEventListener('mousedown', h);
+    return () => document.removeEventListener('mousedown', h);
+  }, []);
+  useEffect(() => { box.current?.querySelector(`[data-i="${idx}"]`)?.scrollIntoView({ block: 'nearest' }); }, [idx]);
+  const pick = (i: number) => {
+    if (i < list.length) { onChange(list[i].value); setOpen(false); setQ(''); }
+    else if (action) { const text = q.trim(); setOpen(false); setQ(''); action.onSelect(text); }
+  };
+  return (
+    <div ref={box} className="relative">
+      <input
+        id={id}
+        role="combobox"
+        aria-expanded={open}
+        aria-controls={listId}
+        aria-autocomplete="list"
+        aria-invalid={invalid || undefined}
+        aria-activedescendant={open && total ? `${listId}-${idx}` : undefined}
+        autoComplete="off"
+        className={cx(inputCls, 'pr-8')}
+        placeholder={placeholder}
+        value={open ? q : selected ? `${selected.label}${selected.sub ? ' · ' + selected.sub : ''}` : ''}
+        onFocus={() => { setOpen(true); setIdx(0); }}
+        onClick={() => setOpen(true)}
+        onChange={(e) => { setQ(e.target.value); setOpen(true); setIdx(0); }}
+        onKeyDown={(e) => {
+          if (e.key === 'ArrowDown') { e.preventDefault(); setOpen(true); setIdx((i) => Math.min(total - 1, i + 1)); }
+          else if (e.key === 'ArrowUp') { e.preventDefault(); setIdx((i) => Math.max(0, i - 1)); }
+          else if (e.key === 'Enter' && open && total) { e.preventDefault(); pick(idx); }
+          else if (e.key === 'Escape' && open) { e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); setOpen(false); setQ(''); }
+          else if (e.key === 'Tab') { setOpen(false); setQ(''); }
+        }}
+      />
+      <ChevronDown size={15} className="pointer-events-none absolute right-3 top-1/2 -translate-y-1/2 text-ink-3" />
+      {open && (
+        <ul id={listId} role="listbox" className="absolute left-0 right-0 top-[calc(100%+4px)] z-30 max-h-64 overflow-y-auto rounded-2xl bg-white py-1 shadow-2xl ring-1 ring-ink/5 scroll-thin">
+          {list.map((o, i) => (
+            <li key={o.value} id={`${listId}-${i}`} data-i={i} role="option" aria-selected={o.value === value} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(i)} onMouseEnter={() => setIdx(i)}
+              className={cx('cursor-pointer px-3.5 py-2 text-[13px]', i === idx && 'bg-paper', o.value === value && 'font-semibold')}>
+              <span className="font-mono text-[12.5px]">{o.label}</span>{o.sub && <span className="text-ink-2"> · {o.sub}</span>}
+            </li>
+          ))}
+          {!list.length && <li className="px-3.5 py-2 text-[12.5px] text-ink-3">Nessun risultato per «{q}»</li>}
+          {action && (
+            <li id={`${listId}-${list.length}`} data-i={list.length} role="option" aria-selected={false} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(list.length)} onMouseEnter={() => setIdx(list.length)}
+              className={cx('cursor-pointer border-t border-line px-3.5 py-2.5 text-[13px] font-semibold text-leaf', idx === list.length && 'bg-lime-soft')}>
+              {action.label(q.trim())}
+            </li>
+          )}
+        </ul>
+      )}
+    </div>
   );
 }
 
@@ -291,9 +400,17 @@ export const InfoBox = ({ children, tone = 'sky' }: { children: ReactNode; tone?
 
 // ------------------------------------------------------------ Modale
 
+// Modali aperte una sopra l'altra (es. «+ Nuova varietà…» dentro Nuovo articolo): Esc chiude solo quella in cima
+const modalStack: symbol[] = [];
 export function Modal({ title, sub, onClose, children, footer, width = 'max-w-xl' }: { title: ReactNode; sub?: ReactNode; onClose: () => void; children: ReactNode; footer?: ReactNode; width?: string }) {
+  const me = useRef(Symbol('modal'));
   useEffect(() => {
-    const h = (e: KeyboardEvent) => e.key === 'Escape' && onClose();
+    const id = me.current;
+    modalStack.push(id);
+    return () => { modalStack.splice(modalStack.indexOf(id), 1); };
+  }, []);
+  useEffect(() => {
+    const h = (e: KeyboardEvent) => e.key === 'Escape' && modalStack[modalStack.length - 1] === me.current && onClose();
     window.addEventListener('keydown', h);
     return () => window.removeEventListener('keydown', h);
   }, [onClose]);

@@ -4,7 +4,7 @@ import { Plus, Calculator } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, eur, dateTime, currentQuarter } from '../lib/format';
-import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, LotCode, InfoBox, cx } from '../components/ui';
+import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, LotCode, InfoBox, cx, RequiredNote } from '../components/ui';
 
 export default function Costs() {
   const { meta, can, user, refreshMeta } = useAuth();
@@ -37,12 +37,13 @@ export default function Costs() {
         {can('costi_indiretti') && (
           <Card title="Inserisci costo indiretto">
             <div className="grid grid-cols-2 items-start gap-3 md:grid-cols-4 xl:grid-cols-2">
-              <Field label="Sede"><Select value={f.site_code} onChange={(e) => setF({ ...f, site_code: e.target.value })}>{meta?.sites.map((s) => <option key={s.code}>{s.code}</option>)}</Select></Field>
-              <Field label="Trimestre" hint="AAAA-Qn"><Input value={f.quarter} onChange={(e) => setF({ ...f, quarter: e.target.value.toUpperCase() })} /></Field>
-              <Field label="Voce"><Select value={f.voce} onChange={(e) => setF({ ...f, voce: e.target.value })}>{meta?.indirect_voci.map((v) => <option key={v}>{v}</option>)}</Select></Field>
-              <Field label="Importo (€)"><Input type="number" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
+              <Field label="Sede" required><Select value={f.site_code} onChange={(e) => setF({ ...f, site_code: e.target.value })}>{meta?.sites.map((s) => <option key={s.code}>{s.code}</option>)}</Select></Field>
+              <Field label="Trimestre" required hint="Es. 2026-Q4"><Input value={f.quarter} onChange={(e) => setF({ ...f, quarter: e.target.value.toUpperCase() })} /></Field>
+              <Field label="Voce" required><Select value={f.voce} onChange={(e) => setF({ ...f, voce: e.target.value })}>{meta?.indirect_voci.map((v) => <option key={v}>{v}</option>)}</Select></Field>
+              <Field label="Importo (€)" required><Input type="number" step="0.01" value={f.amount} onChange={(e) => setF({ ...f, amount: e.target.value })} /></Field>
               <Field label="Note (bollette, stipendi…)" className="col-span-2"><Input value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
-              <Button variant="primary" icon={<Plus size={15} />} loading={add.busy} className="col-span-2 self-end" onClick={() => add.run(async () => { await api('/costs/indirect', { body: f }); toast('Costo inserito'); setF({ ...f, amount: '', notes: '' }); reload(); })}>Aggiungi</Button>
+              <Button variant="primary" icon={<Plus size={15} />} loading={add.busy} className="col-span-2 self-end" onClick={() => add.run(async () => { await api('/costs/indirect', { body: f }); toast('Costo inserito'); setF({ ...f, amount: '', notes: '' }); reload(); })}>Aggiungi costo</Button>
+              <RequiredNote later={false} className="col-span-full" />
               <div className="col-span-full"><ErrorBox>{add.error}</ErrorBox></div>
             </div>
           </Card>
@@ -70,7 +71,7 @@ export default function Costs() {
           <div className="flex flex-wrap items-end gap-3">
             <Field label="Sede"><Select value={alloc.site_code} onChange={(e) => { setAlloc({ ...alloc, site_code: e.target.value }); setPreview(null); }}>{meta?.sites.map((s) => <option key={s.code}>{s.code}</option>)}</Select></Field>
             <Field label="Trimestre"><Input className="w-32" value={alloc.quarter} onChange={(e) => { setAlloc({ ...alloc, quarter: e.target.value.toUpperCase() }); setPreview(null); }} /></Field>
-            <Button onClick={() => run.run(async () => setPreview(await api('/costs/preview', { query: { site: alloc.site_code, quarter: alloc.quarter } })))}>Anteprima</Button>
+            <Button onClick={() => run.run(async () => setPreview(await api('/costs/preview', { query: { site: alloc.site_code, quarter: alloc.quarter } })))}>Mostra anteprima</Button>
             <Button variant="primary" icon={<Calculator size={15} />} loading={run.busy} onClick={() => run.run(async () => { const r = await api('/costs/allocate', { body: alloc }); toast(`Ripartiti ${eur(r.total)} su ${r.lots} lotti`); reload(); })}>Ripartisci</Button>
             <span className="text-[12px] text-ink-3">Criterio: <b>{data?.method === 'mq' ? 'metro quadro occupato' : 'pezzi × giorni'}</b>. Se la ripartizione era già stata fatta, il ricalcolo registra solo le differenze.</span>
           </div>

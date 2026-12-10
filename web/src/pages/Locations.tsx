@@ -54,7 +54,7 @@ export default function Locations() {
             <Card key={s.code} title={<span className="font-mono normal-case tracking-normal text-ink">{s.code} · <span className="font-sans">{s.name}</span></span>}
               actions={editable && <>
                 <Button size="sm" variant="ghost" icon={<Pencil size={13} />} onClick={() => { setError(null); setModal({ kind: 'rename-site', code: s.code, name: s.name }); }}>Rinomina</Button>
-                <Button size="sm" icon={<Plus size={13} />} onClick={() => { setError(null); setModal({ kind: 'area', site_code: s.code, code: '', type: 'serra', name: '', sqm: '' }); }}>Area</Button>
+                <Button size="sm" icon={<Plus size={13} />} onClick={() => { setError(null); setModal({ kind: 'area', site_code: s.code, code: '', type: 'serra', name: '', sqm: '' }); }}>Nuova serra o terrazza</Button>
               </>} pad={false}>
               <div className="px-4 py-2 text-[12px] text-ink-3 num">{s.children.length} aree · {s.lots} lotti · {n(s.pcs)} pz</div>
               <ul className="divide-y divide-line border-t border-line">
