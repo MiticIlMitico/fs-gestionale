@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams } from 'react-router-dom';
 import { PackagePlus, Sprout, Boxes } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { n, date, ORIGIN_LABEL, eur3 } from '../lib/format';
@@ -10,7 +10,9 @@ export default function Lots() {
   const nav = useNavigate();
   const [q, setQ] = useState('');
   const [site, setSite] = useState('');
-  const [status, setStatus] = useState('aperti');
+  const [params] = useSearchParams();
+  // ?stato=chiusi: arriva dal messaggio «Lotto chiuso: resta consultabile in Lotti › Chiusi» (MAG-2)
+  const [status, setStatus] = useState(params.get('stato') ?? 'aperti');
   const [origin, setOrigin] = useState('');
   const { data, loading, error } = useFetch<any[]>('/lots', { q, site, status, origin });
   const total = (data ?? []).reduce((s, l) => s + l.stock, 0);

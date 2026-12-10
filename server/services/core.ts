@@ -55,11 +55,20 @@ export function ensureOperable(l: any, action: string) {
   if (l.closed) fail(`Il lotto ${l.code} è chiuso: non riceve altri movimenti (R13)`);
 }
 
-/** Chiusura automatica a giacenza 0 (R13) */
-export function refreshClosed(db: DB, lotId: number) {
+/** Chiusura automatica a giacenza 0 (R13). Restituisce true se è stata proprio questa chiamata a chiudere il lotto (MAG-2). */
+export function refreshClosed(db: DB, lotId: number): boolean {
   const s = stockOf(db, lotId);
   if (s < 0) fail('Giacenza negativa non ammessa (R11)');
+  const was = Number(one(db, 'SELECT closed FROM lots WHERE id = ?', lotId)?.closed ?? 0);
   run(db, 'UPDATE lots SET closed = ? WHERE id = ?', s === 0 ? 1 : 0, lotId);
+  return !was && s === 0;
+}
+
+/** Aggiorna lo stato dei lotti e restituisce quelli appena chiusi, da segnalare nella conferma dell'operazione (MAG-2) */
+export function refreshClosedMany(db: DB, lotIds: Iterable<number>): { id: number; code: string }[] {
+  const closed: { id: number; code: string }[] = [];
+  for (const id of new Set(lotIds)) if (refreshClosed(db, id)) closed.push({ id, code: one(db, 'SELECT code FROM lots WHERE id = ?', id).code });
+  return closed;
 }
 
 /** Progressivo mensile unico per tutta l'azienda (R2): chiamare dentro una transazione */

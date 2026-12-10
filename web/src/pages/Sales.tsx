@@ -1,56 +1,117 @@
-import { useState } from 'react';
-import { Plus, Trash2, Ban, Receipt } from 'lucide-react';
+import { useEffect, useState } from 'react';
+import { Plus, Trash2, Ban, Receipt, Eraser, Wand2 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useArticles } from '../lib/cache';
 import { api } from '../lib/api';
 import { n, date, today } from '../lib/format';
 import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, Th, Td, Loading, Empty, useFetch, Badge, Modal, Textarea, cx, InfoBox } from '../components/ui';
+import { useNotifyClosed } from '../components/LotActions';
+import { proposeSaleAllocation, saleLineMismatch, reservedForOthers } from '../../../server/domain/sales';
 
-interface Line { article_code: string; qty: string; lots: any[] | null; alloc: Record<string, string> }
+/** touched: l'utente ha corretto a mano i valori, quindi la proposta automatica non li sovrascrive più */
+interface Line { article_code: string; qty: string; lots: any[] | null; alloc: Record<string, string>; touched?: boolean }
+const emptyLine = (): Line => ({ article_code: '', qty: '', lots: null, alloc: {} });
+const assignedOf = (l: Line) => Object.values(l.alloc).reduce((s, v) => s + (Number(v) || 0), 0);
 
-function LineEditor({ line, onChange, onRemove, customer }: { line: Line; onChange: (l: Line) => void; onRemove: () => void; customer: string }) {
+/** VEN-1: assegnazioni proposte (dal lotto più vecchio, saltando bloccati e prenotazioni di altri clienti) */
+function proposal(line: Line, customer: string): Record<string, string> {
+  if (!line.lots || !(Number(line.qty) > 0)) return {};
+  const p = proposeSaleAllocation(Number(line.qty), line.lots, customer);
+  return Object.fromEntries(p.allocations.map((a) => [`${a.lot_id}:${a.location_id}`, String(a.qty)]));
+}
+const sameAlloc = (a: Record<string, string>, b: Record<string, string>) => {
+  const clean = (x: Record<string, string>) => Object.entries(x).filter(([, v]) => Number(v) > 0).map(([k, v]) => `${k}=${Number(v)}`).sort().join('|');
+  return clean(a) === clean(b);
+};
+
+/** VEN-1: contatore sempre visibile «Assegnati 300 su 500 · mancano 200» */
+function Counter({ qty, assigned }: { qty: number; assigned: number }) {
+  const diff = qty - assigned;
+  return (
+    <span className={cx('num rounded-full px-2.5 py-1 text-[12.5px] font-semibold', !qty ? 'bg-paper-2 text-ink-3' : diff === 0 ? 'bg-leaf-soft text-leaf-2' : diff > 0 ? 'bg-amber-soft text-amber' : 'bg-rust-soft text-rust')} aria-live="polite">
+      Assegnati {n(assigned)} su {n(qty)}
+      {qty > 0 && (diff === 0 ? ' · tutto assegnato' : diff > 0 ? ` · mancano ${n(diff)}` : ` · in più ${n(-diff)}`)}
+    </span>
+  );
+}
+
+function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line; index: number; onChange: (l: Line) => void; onRemove: () => void; customer: string }) {
   const articles = useArticles();
   const load = async (code: string) => {
-    onChange({ ...line, article_code: code, lots: null, alloc: {} });
-    if (code) onChange({ ...line, article_code: code, lots: await api('/sales/available', { query: { article: code } }), alloc: {} });
+    onChange({ ...line, article_code: code, lots: null, alloc: {}, touched: false });
+    if (code) onChange({ ...line, article_code: code, lots: await api('/sales/available', { query: { article: code } }), alloc: {}, touched: false });
   };
-  const assigned = Object.values(line.alloc).reduce((s, v) => s + Number(v || 0), 0);
-  const ok = Number(line.qty || 0) > 0 && assigned === Number(line.qty);
+  // Proposta automatica: quando cambiano quantità, lotti o cliente, finché l'utente non corregge a mano
+  useEffect(() => {
+    if (line.touched || !line.lots) return;
+    const p = proposal(line, customer);
+    if (!sameAlloc(p, line.alloc)) onChange({ ...line, alloc: p });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [line.qty, line.lots, line.touched, customer]);
+
+  const qty = Number(line.qty || 0);
+  const assigned = assignedOf(line);
+  const mismatch = qty > 0 && line.lots ? saleLineMismatch(index + 1, qty, assigned) : null;
+  const shortBy = line.lots && qty > 0 ? proposeSaleAllocation(qty, line.lots, customer).missing : 0;
+  const errId = `sale-line-${index}-err`;
+  // Pezzi presi da lotti prenotati da altri clienti: si può, ma va segnalato
+  const eatsOthers = (line.lots ?? []).filter((l) => {
+    const taken = l.positions.reduce((s: number, p: any) => s + (Number(line.alloc[`${l.id}:${p.location_id}`]) || 0), 0);
+    return taken > 0 && taken > l.stock - reservedForOthers(l, customer);
+  });
   return (
-    <div className="rounded-[20px] bg-white shadow-[var(--shadow-card)] p-3">
+    <div className="rounded-[20px] bg-white p-3 shadow-[var(--shadow-card)]">
       <div className="flex flex-wrap items-end gap-2">
-        <Field label="Codice articolo" className="min-w-[260px] flex-1">
+        <Field label={`Riga ${index + 1} · codice articolo`} className="min-w-[260px] flex-1">
           <Select value={line.article_code} onChange={(e) => load(e.target.value)}>
             <option value="">Scegli…</option>
-            {articles?.filter((a) => a.stock > 0).map((a) => <option key={a.code} value={a.code}>{a.code} · disp. {n(a.stock - a.reserved)}</option>)}
+            {articles?.filter((a) => a.stock > 0).map((a) => <option key={a.code} value={a.code}>{a.code} · disp. {n(a.stock - a.reserved)} pz</option>)}
           </Select>
         </Field>
-        <Field label="Quantità" className="w-28"><Input type="number" min={1} value={line.qty} onChange={(e) => onChange({ ...line, qty: e.target.value })} /></Field>
-        <span className={cx('pb-2 text-[13px] num', ok ? 'text-leaf' : 'text-ink-3')}>assegnati {n(assigned)} / {n(Number(line.qty || 0))}</span>
-        <Button variant="ghost" size="sm" className="mb-1 ml-auto" onClick={onRemove} aria-label="Togli riga"><Trash2 size={15} /></Button>
+        <Field label="Quantità (pz)" className="w-28"><Input type="number" min={1} value={line.qty} onChange={(e) => onChange({ ...line, qty: e.target.value })} aria-describedby={mismatch ? errId : undefined} /></Field>
+        <div className="flex flex-wrap items-center gap-1.5 pb-1">
+          <Counter qty={qty} assigned={assigned} />
+          {line.lots && line.lots.length > 0 && (
+            <>
+              {line.touched && qty > 0 && <Button size="sm" variant="ghost" icon={<Wand2 size={14} />} onClick={() => onChange({ ...line, touched: false })} title="Riempie di nuovo dal lotto più vecchio">Proponi di nuovo</Button>}
+              <Button size="sm" variant="ghost" icon={<Eraser size={14} />} disabled={!assigned} onClick={() => onChange({ ...line, alloc: {}, touched: true })}>Svuota</Button>
+            </>
+          )}
+        </div>
+        <Button variant="ghost" size="sm" className="mb-1 ml-auto" onClick={onRemove} aria-label={`Togli la riga ${index + 1}`}><Trash2 size={15} /></Button>
       </div>
-      {line.lots && (
-        <table className="mt-3 w-full text-[13px]">
-          <thead><tr><Th>Lotto</Th><Th>Posizione</Th><Th className="text-right">Giacenza qui</Th><Th className="text-right">Disponibile lotto</Th><Th>Prenotazioni</Th><Th className="w-28">Da scalare</Th></tr></thead>
-          <tbody>
-            {line.lots.flatMap((l) =>
-              l.positions.map((p: any) => {
-                const k = `${l.id}:${p.location_id}`;
-                const mine = l.reservations.filter((r: any) => customer && r.customer.toLowerCase() === customer.toLowerCase());
-                return (
-                  <tr key={k} className={cx(l.blocked && 'text-ink-3')}>
-                    <Td><LotCode code={l.code} size="sm" />{l.blocked && <Badge tone="bloccato" className="ml-2">bloccato</Badge>}</Td>
-                    <Td className="font-mono text-[12px]">{p.code}</Td>
-                    <Td className="text-right num">{n(p.qty)}</Td>
-                    <Td className="text-right num">{n(l.available)}</Td>
-                    <Td className="text-[12px]">{l.reservations.map((r: any) => <div key={r.id} className={cx(mine.includes(r) && 'font-semibold text-sky')}>{r.customer}: {n(r.qty)}</div>)}</Td>
-                    <Td><Input type="number" min={0} max={p.qty} disabled={l.blocked} value={line.alloc[k] ?? ''} onChange={(e) => onChange({ ...line, alloc: { ...line.alloc, [k]: e.target.value } })} aria-label={`Da scalare ${l.code}`} /></Td>
-                  </tr>
-                );
-              }),
-            )}
-          </tbody>
-        </table>
+      {mismatch && <p id={errId} className="mt-2 text-[13px] font-medium text-rust" role="status">{mismatch}{shortBy > 0 && assigned < qty && !line.touched ? `. Nei lotti vendibili mancano ${n(shortBy)} pz.` : ''}</p>}
+      {eatsOthers.length > 0 && (
+        <p className="mt-2 text-[12.5px] text-amber">Attenzione: dal lotto {eatsOthers.map((l) => l.code.replace(/^IT-\d{3}-/, '')).join(', ')} stai prendendo piante prenotate da un altro cliente.</p>
+      )}
+      {line.lots && line.lots.length > 0 && (
+        <>
+          <p className="mt-3 text-[12px] text-ink-3">Proposta automatica: dal lotto più vecchio in poi, senza i lotti bloccati e senza toccare le prenotazioni di altri clienti. Puoi correggere i valori.</p>
+          <div className="mt-1 overflow-x-auto">
+            <table className="w-full text-[13px]">
+              <thead><tr><Th>Lotto</Th><Th>Nato il</Th><Th>Posizione</Th><Th className="text-right">Giacenza qui</Th><Th className="text-right">Disponibile lotto</Th><Th>Prenotazioni</Th><Th className="w-28">Da scalare</Th></tr></thead>
+              <tbody>
+                {line.lots.flatMap((l) =>
+                  l.positions.map((p: any) => {
+                    const k = `${l.id}:${p.location_id}`;
+                    const mine = l.reservations.filter((r: any) => customer && r.customer.trim().toLowerCase() === customer.trim().toLowerCase());
+                    return (
+                      <tr key={k} className={cx(l.blocked && 'text-ink-3', Number(line.alloc[k]) > 0 && 'bg-lime-soft/50')}>
+                        <Td><LotCode code={l.code} size="sm" />{l.blocked && <Badge tone="bloccato" className="ml-2">bloccato</Badge>}</Td>
+                        <Td className="num whitespace-nowrap">{date(l.birth_date)}</Td>
+                        <Td className="font-mono text-[12px]">{p.code}</Td>
+                        <Td className="text-right num">{n(p.qty)}</Td>
+                        <Td className="text-right num">{n(l.available)}</Td>
+                        <Td className="text-[12px]">{l.reservations.map((r: any) => <div key={r.id} className={cx(mine.includes(r) && 'font-semibold text-sky')}>{r.customer}: {n(r.qty)}</div>)}</Td>
+                        <Td><Input type="number" min={0} max={p.qty} disabled={l.blocked} value={line.alloc[k] ?? ''} onChange={(e) => onChange({ ...line, alloc: { ...line.alloc, [k]: e.target.value }, touched: true })} aria-label={`Da scalare dal lotto ${l.code} in ${p.code}`} /></Td>
+                      </tr>
+                    );
+                  }),
+                )}
+              </tbody>
+            </table>
+          </div>
+        </>
       )}
       {line.lots?.length === 0 && <p className="mt-2 text-[13px] text-ink-3">Nessun lotto aperto per questo articolo.</p>}
     </div>
@@ -62,15 +123,18 @@ export default function Sales() {
   const toast = useToast();
   const docs = useFetch<any[]>('/sales/docs');
   const [head, setHead] = useState({ doc_type: 'DDT', number: '', date: today(), customer: '' });
-  const [lines, setLines] = useState<Line[]>([{ article_code: '', qty: '', lots: null, alloc: {} }]);
+  const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [cancel, setCancel] = useState<any>(null);
   const [reason, setReason] = useState('');
   const { busy, error, run } = useAction();
   const cancelAct = useAction();
+  const notifyClosed = useNotifyClosed();
+  // VEN-2: lo stesso controllo del server, prima dell'invio
+  const problems = lines.map((l, i) => (l.article_code && Number(l.qty) > 0 && l.lots ? saleLineMismatch(i + 1, Number(l.qty), assignedOf(l)) : null)).filter(Boolean) as string[];
 
   const submit = () =>
     run(async () => {
-      await api('/sales/docs', {
+      const r = await api('/sales/docs', {
         body: {
           ...head,
           lines: lines.filter((l) => l.article_code).map((l) => ({
@@ -79,9 +143,9 @@ export default function Sales() {
           })),
         },
       });
-      toast(`${head.doc_type} ${head.number} emesso: magazzino scaricato`);
+      notifyClosed(r?.closed_lots, `${head.doc_type} ${head.number} emesso: magazzino scaricato`);
       setHead({ ...head, number: '' });
-      setLines([{ article_code: '', qty: '', lots: null, alloc: {} }]);
+      setLines([emptyLine()]);
       docs.reload();
     });
 
@@ -93,7 +157,8 @@ export default function Sales() {
         sub="Scarica dal magazzino le piante vendute con DDT o fattura, senza doppi inserimenti."
         help={<ol>
           <li>Indica tipo e numero del documento, data e cliente.</li>
-          <li>Per ogni riga scrivi il <b>codice articolo</b> e la quantità: compaiono i lotti di quell'articolo con giacenza, disponibile e serra. Scegli da quali prendere (anche più di uno).</li>
+          <li>Per ogni riga scegli il <b>codice articolo</b> e scrivi la quantità: il programma <b>propone</b> da quali lotti scalare, dal più vecchio in poi, saltando i lotti bloccati e le piante prenotate da altri clienti. Puoi correggere i valori o usare <b>Svuota</b>.</li>
+          <li>Il contatore dice quanti pezzi hai assegnato e quanti ne mancano: si emette solo quando ogni riga torna.</li>
           <li><b>Emetti</b>: il magazzino si scarica da solo e le prenotazioni di quel cliente su quei lotti si chiudono.</li>
           <li>Se annulli un documento, le piante tornano in giacenza con uno storno.</li>
         </ol>} />
@@ -108,12 +173,13 @@ export default function Sales() {
         </div>
         <div className="mt-4 space-y-3">
           {lines.map((l, i) => (
-            <LineEditor key={i} line={l} customer={head.customer} onChange={(x) => setLines((ls) => ls.map((y, j) => (j === i ? x : y)))} onRemove={() => setLines(lines.filter((_, j) => j !== i))} />
+            <LineEditor key={i} index={i} line={l} customer={head.customer} onChange={(x) => setLines((ls) => ls.map((y, j) => (j === i ? x : y)))} onRemove={() => setLines(lines.filter((_, j) => j !== i))} />
           ))}
         </div>
         <div className="mt-3 flex items-center gap-2">
-          <Button icon={<Plus size={15} />} onClick={() => setLines([...lines, { article_code: '', qty: '', lots: null, alloc: {} }])}>Aggiungi riga</Button>
-          <Button variant="primary" className="ml-auto" size="lg" loading={busy} onClick={submit}>Emetti e scarica</Button>
+          <Button icon={<Plus size={15} />} onClick={() => setLines([...lines, emptyLine()])}>Aggiungi riga</Button>
+          {problems.length > 0 && <span className="ml-auto text-[12.5px] text-rust">Sistema {problems.length === 1 ? 'la riga segnata' : 'le righe segnate'} prima di emettere</span>}
+          <Button variant="primary" className={problems.length ? '' : 'ml-auto'} size="lg" loading={busy} disabled={problems.length > 0} onClick={submit}>Emetti e scarica</Button>
         </div>
         <div className="mt-3"><ErrorBox>{error}</ErrorBox></div>
       </Card>

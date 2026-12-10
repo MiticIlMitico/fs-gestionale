@@ -1,11 +1,11 @@
 import { useEffect, useState, ReactNode } from 'react';
 import { Routes, Route, Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Monitor, Sun, Home } from 'lucide-react';
+import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Monitor, Sun, Home, Archive } from 'lucide-react';
 import { useAuth, useDestinations } from '../lib/auth';
 import { api } from '../lib/api';
-import { n, date, ORIGIN_LABEL, REASON_LABEL, today } from '../lib/format';
+import { n, date, ORIGIN_LABEL, REASON_LABEL, today, lotsPlants } from '../lib/format';
 import { Button, Input, Select, Field, ErrorBox, LotCode, Badge, Loading, useAction, useToast, cx, useFetch } from '../components/ui';
-import { RepotModal } from '../components/LotActions';
+import { RepotModal, useNotifyClosed } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
 import Cutting from '../pages/Cutting';
 import Receive from '../pages/Receive';
@@ -23,7 +23,7 @@ function Screen({ title, back = '/m', children }: { title: ReactNode; back?: str
 }
 
 const ACTIONS = [
-  { to: '/m/lotto?next=sposta', label: 'Spostamento', hint: 'Lotto → serra → pezzi', icon: MoveRight, perm: 'sposta', tone: 'bg-lime text-night' },
+  { to: '/m/lotto?next=sposta', label: 'Sposta', hint: 'In altra serra, stessa sede', icon: MoveRight, perm: 'sposta', tone: 'bg-lime text-night' },
   { to: '/m/lotto?next=rinvasa', label: 'Rinvaso', hint: 'Vaso nuovo, etichetta', icon: Repeat2, perm: 'rinvasa', tone: 'bg-sky-soft text-sky' },
   { to: '/m/lotto?next=scarta', label: 'Scarto', hint: 'Moria, malattia, qualità', icon: Trash, perm: 'scarta', tone: 'bg-clay-soft text-clay' },
   { to: '/m/lotto?next=scheda', label: 'Consulta lotto', hint: 'Giacenza e storia', icon: Search, tone: 'bg-paper-2 text-ink' },
@@ -77,7 +77,8 @@ function LotPicker() {
     return () => clearTimeout(t);
   }, [q]);
   const go = (id: number, loc?: number) => nav(`/m/lotto/${id}/${next}${loc ? `?loc=${loc}` : ''}`);
-  const label = { sposta: 'Spostamento', rinvasa: 'Rinvaso', scarta: 'Scarto', scheda: 'Consulta lotto' }[next] ?? 'Lotto';
+  const label = { sposta: 'Sposta', rinvasa: 'Rinvaso', scarta: 'Scarto', scheda: 'Consulta lotto' }[next] ?? 'Lotto';
+  const areaRows = (inArea.data ?? []).filter((r) => String(r.location_id) === area);
   return (
     <Screen title={`${label}: scegli il lotto`}>
       <Field label="Codice lotto" hint="Bastano le ultime cifre, es. 034-A">
@@ -107,15 +108,16 @@ function LotPicker() {
       </div>
       {area && (inArea.loading && !inArea.data ? <Loading /> : (
         <ul className="mt-3 space-y-2">
-          {(inArea.data ?? []).filter((r) => String(r.location_id) === area).map((r) => (
+          {areaRows.length > 0 && <li className="px-1 text-[13px] font-semibold text-ink-2 num">{lotsPlants(new Set(areaRows.map((r) => r.lot_id)).size, areaRows.reduce((t, r) => t + r.pcs, 0))}</li>}
+          {areaRows.map((r) => (
             <li key={r.lot_id}>
               <button onClick={() => go(r.lot_id, r.location_id)} className="w-full rounded-[18px] bg-white p-3.5 text-left shadow-[var(--shadow-card)] active:bg-lime-soft">
-                <div className="flex items-center justify-between"><LotCode code={r.code} size="lg" /><span className="num text-lg font-semibold">{n(r.pcs)}</span></div>
+                <div className="flex items-center justify-between"><LotCode code={r.code} size="lg" /><span className="num text-lg font-semibold">{n(r.pcs)} <span className="text-[12px] font-medium text-ink-3">{r.pcs === 1 ? 'pianta' : 'piante'}</span></span></div>
                 <div className="text-[13px] text-ink-2">{r.article_code} · {r.status}</div>
               </button>
             </li>
           ))}
-          {inArea.data?.length === 0 && <li className="text-sm text-ink-3">Area vuota</li>}
+          {inArea.data && areaRows.length === 0 && <li className="text-sm text-ink-3">Area vuota</li>}
         </ul>
       ))}
     </Screen>
@@ -131,8 +133,8 @@ function MoveScreen() {
   const [params] = useSearchParams();
   const { data: lot } = useLotData(id);
   const nav = useNavigate();
-  const toast = useToast();
   const { user, can } = useAuth();
+  const notifyClosed = useNotifyClosed();
   const [from, setFrom] = useState(params.get('loc') ?? '');
   const [to, setTo] = useState('');
   const [qty, setQty] = useState('');
@@ -147,10 +149,10 @@ function MoveScreen() {
     setQty(String(lot.positions.find((p: any) => String(p.location_id) === f)?.qty ?? ''));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lot]);
-  if (!lot) return <Screen title="Spostamento"><Loading /></Screen>;
+  if (!lot) return <Screen title="Sposta in altra serra"><Loading /></Screen>;
   const here = lot.positions.find((p: any) => String(p.location_id) === from)?.qty ?? 0;
   return (
-    <Screen title="Spostamento" back="/m/lotto?next=sposta">
+    <Screen title="Sposta in altra serra" back="/m/lotto?next=sposta">
       <LotHeader lot={lot} />
       {lot.status !== 'aperto' ? <ErrorBox>Il lotto è {lot.status}: non si può spostare.</ErrorBox> : (
         <div className="space-y-4">
@@ -159,7 +161,7 @@ function MoveScreen() {
               {lot.positions.map((p: any) => <option key={p.location_id} value={p.location_id}>{p.code} · {n(p.qty)} pz</option>)}
             </Select>
           </Field>
-          <Field label="Area di destinazione">
+          <Field label="Serra o terrazza di arrivo" hint={`Nella sede ${lot.site_code}: il lotto tiene il suo codice. Per l'altra sede usa il computer (Trasferisci ad altra sede).`}>
             <div className="grid grid-cols-4 gap-2">
               {dests.filter((d) => String(d.id) !== from).map((d) => (
                 <button key={d.id} onClick={() => setTo(String(d.id))} className={cx('flex h-12 items-center justify-center gap-1 rounded-2xl border font-mono text-[15px] font-semibold transition-colors', to === String(d.id) ? 'border-night bg-night text-lime' : 'border-transparent bg-white shadow-[var(--shadow-card)]')}>
@@ -177,8 +179,8 @@ function MoveScreen() {
           )}
           <ErrorBox>{error}</ErrorBox>
           <Button variant="primary" size="lg" className="w-full" loading={busy} disabled={!to || !qty} onClick={() => run(async () => {
-            await api('/ops/move', { body: { date: today(), operator: user?.full_name, moves: [{ lot_id: lot.id, from_location_id: Number(from), to_location_id: Number(to), qty: Number(qty), scrap_qty: Number(scrap || 0), scrap_reason: reason || undefined }] } });
-            toast('Spostamento registrato');
+            const r = await api('/ops/move', { body: { date: today(), operator: user?.full_name, moves: [{ lot_id: lot.id, from_location_id: Number(from), to_location_id: Number(to), qty: Number(qty), scrap_qty: Number(scrap || 0), scrap_reason: reason || undefined }] } });
+            notifyClosed(r?.closed_lots, 'Spostamento registrato');
             nav(`/m/lotto/${lot.id}/scheda`);
           })}>Conferma</Button>
         </div>
@@ -192,8 +194,8 @@ function ScrapScreen() {
   const [params] = useSearchParams();
   const { data: lot } = useLotData(id);
   const nav = useNavigate();
-  const toast = useToast();
   const { user } = useAuth();
+  const notifyClosed = useNotifyClosed();
   const [qty, setQty] = useState('');
   const [reason, setReason] = useState('');
   const [loc, setLoc] = useState(params.get('loc') ?? '');
@@ -220,8 +222,8 @@ function ScrapScreen() {
         </div>
         <ErrorBox>{error}</ErrorBox>
         <Button variant="clay" size="lg" className="w-full" loading={busy} disabled={!qty || !reason} onClick={() => run(async () => {
-          await api('/ops/unload', { body: { lot_id: lot.id, location_id: from ? Number(from) : null, qty: Number(qty), reason, causale: 'scarto', date: today(), operator: user?.full_name } });
-          toast('Scarto registrato');
+          const r = await api('/ops/unload', { body: { lot_id: lot.id, location_id: from ? Number(from) : null, qty: Number(qty), reason, causale: 'scarto', date: today(), operator: user?.full_name } });
+          notifyClosed(r?.closed_lots, 'Scarto registrato');
           nav(`/m/lotto/${lot.id}/scheda`);
         })}>Registra scarto</Button>
       </div>
@@ -250,11 +252,12 @@ function LotHeader({ lot }: { lot: any }) {
   );
 }
 
-function ActionTile({ to, icon, label }: { to: string; icon: ReactNode; label: string }) {
+function ActionTile({ to, icon, label, sub, primary }: { to: string; icon: ReactNode; label: string; sub?: string; primary?: boolean }) {
   return (
-    <Link to={to} className="flex h-[72px] flex-col items-center justify-center gap-1 rounded-2xl bg-white text-[14px] font-semibold shadow-[var(--shadow-card)] active:scale-[0.97] transition-transform">
-      <span className="text-ink-2">{icon}</span>
+    <Link to={to} className={cx('flex min-h-[72px] flex-col items-center justify-center gap-0.5 rounded-2xl px-1 py-2 text-center text-[14px] font-semibold leading-tight shadow-[var(--shadow-card)] active:scale-[0.97] transition-transform', primary ? 'bg-night text-white' : 'bg-white')}>
+      <span className={primary ? 'text-lime' : 'text-ink-2'}>{icon}</span>
       {label}
+      {sub && <span className={cx('text-[11px] font-medium', primary ? 'text-white/70' : 'text-ink-3')}>{sub}</span>}
     </Link>
   );
 }
@@ -281,11 +284,17 @@ function LotScreen() {
       </div>
       {open && (
         <div className="mb-4 grid grid-cols-3 gap-2">
-          {can('sposta') && <ActionTile to={`/m/lotto/${lot.id}/sposta`} icon={<MoveRight size={20} />} label="Sposta" />}
+          {can('sposta') && <ActionTile primary to={`/m/lotto/${lot.id}/sposta`} icon={<MoveRight size={20} />} label="Sposta" sub="in altra serra" />}
           {can('rinvasa') && <ActionTile to={`/m/lotto/${lot.id}/rinvasa`} icon={<Repeat2 size={20} />} label="Rinvasa" />}
           {can('scarta') && <ActionTile to={`/m/lotto/${lot.id}/scarta`} icon={<Trash size={20} />} label="Scarta" />}
         </div>
       )}
+      {lot.closed && !lot.cancelled ? (
+        <div className="mb-4 flex items-start gap-2 rounded-2xl bg-paper-2 px-4 py-3 text-[13.5px] text-ink-2" role="status">
+          <Archive size={16} className="mt-0.5 shrink-0" />
+          <span>Lotto chiuso: la giacenza è arrivata a zero. Resta consultabile in Lotti › Chiusi e nello Storico, anche dal computer.</span>
+        </div>
+      ) : null}
       {lot.blocked ? <ErrorBox>Lotto bloccato: {lot.blocks.find((b: any) => !b.unblocked_at)?.reason}</ErrorBox> : null}
       <Button className="w-full" onClick={() => setTree(!tree)}>{tree ? 'Nascondi' : 'Mostra'} genealogia</Button>
       {tree && <div className="mt-3 text-[12px]"><GenealogyTree lotId={lot.id} /></div>}

@@ -1,14 +1,48 @@
 import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link, useLocation } from 'react-router-dom';
-import { Plus, Trash2, Printer, ArrowRight } from 'lucide-react';
+import { Plus, Trash2, Printer, ArrowRight, Archive, MoveRight } from 'lucide-react';
 import { api } from '../lib/api';
 import { useAuth, useDestinations, useLocationName } from '../lib/auth';
 import { useArticles, invalidate } from '../lib/cache';
-import { today, n, eur3, date as fdate, ORIGIN_LABEL, REASON_LABEL } from '../lib/format';
+import { today, n, eur3, date as fdate, ORIGIN_LABEL, REASON_LABEL, shortCode } from '../lib/format';
 import { Modal, Button, Field, Input, Select, Textarea, ErrorBox, InfoBox, LotCode, useAction, useToast, Loading, cx } from './ui';
 
-export type Done = (info?: { lots?: { id: number; code: string }[]; op_id?: number; label?: string }) => void;
+export type LotRef = { id: number; code: string };
+export type Done = (info?: { lots?: LotRef[]; op_id?: number; label?: string; closed?: LotRef[] }) => void;
+
+// ------------------------------------------------------------ Lotti chiusi da un'operazione (MAG-2)
+
+/** App da telefono: /m e /m/… (non /magazzino) */
+const isMobilePath = (p: string) => p === '/m' || p.startsWith('/m/');
+
+/** «Lotto chiuso: resta consultabile in Lotti › Chiusi e nello Storico», con il link alla scheda */
+export function ClosedLotsMessage({ lots, mobile }: { lots: LotRef[]; mobile?: boolean }) {
+  if (!lots.length) return null;
+  const one = lots.length === 1;
+  return (
+    <span>
+      <b>{one ? 'Lotto chiuso' : `${lots.length} lotti chiusi`}:</b> rest{one ? 'a' : 'ano'} consultabil{one ? 'e' : 'i'} in{' '}
+      {mobile ? 'Lotti › Chiusi' : <Link to="/lotti?stato=chiusi">Lotti › Chiusi</Link>} e nello {mobile ? 'Storico' : <Link to="/movimenti">Storico</Link>}.{' '}
+      {lots.map((l, i) => (
+        <span key={l.id}>
+          {i > 0 && ', '}
+          <Link to={mobile ? `/m/lotto/${l.id}/scheda` : `/lotti/${l.id}`}>Apri la scheda {shortCode(l.code)}</Link>
+        </span>
+      ))}
+    </span>
+  );
+}
+
+/** Dopo un'operazione: se ha chiuso dei lotti lo dice, con il link alla scheda (messaggio che resta più a lungo) */
+export function useNotifyClosed() {
+  const toast = useToast();
+  const mobile = isMobilePath(useLocation().pathname);
+  return (closed?: LotRef[] | null, done?: string) => {
+    if (!closed?.length) return done ? toast(done) : undefined;
+    toast(<>{done ? `${done}. ` : ''}<ClosedLotsMessage lots={closed} mobile={mobile} /></>, 'ok', 10000);
+  };
+}
 
 function useLot(id: number | null) {
   const [lot, setLot] = useState<any>(null);
@@ -182,7 +216,7 @@ export interface MoveItem {
 export function MoveModal({ items, toLocationId, onClose, onDone }: { items: MoveItem[]; toLocationId?: number | null; onClose: () => void; onDone: Done }) {
   const { user, meta, can } = useAuth();
   const locName = useLocationName();
-  const toast = useToast();
+  const notifyClosed = useNotifyClosed();
   const site = items[0]?.site_code;
   const target = meta?.locations.find((l) => l.id === toLocationId);
   const sectors = toLocationId ? meta?.locations.filter((l) => l.parent_id === toLocationId && !l.archived) ?? [] : [];
@@ -202,14 +236,14 @@ export function MoveModal({ items, toLocationId, onClose, onDone }: { items: Mov
         },
       });
       const label = `${rows.length} lott${rows.length === 1 ? 'o' : 'i'} → ${locName(Number(to))}`;
-      toast(`Spostamento registrato: ${label}`);
-      onDone({ op_id: r?.op_id, label });
+      notifyClosed(r?.closed_lots, `Spostamento registrato: ${label}`);
+      onDone({ op_id: r?.op_id, label, closed: r?.closed_lots });
     });
 
   return (
     <Modal
-      title="Completa spostamento"
-      sub={`Nella sede ${site}. Solo alla conferma nasce il movimento: se annulli non cambia nulla.`}
+      title="Sposta in altra serra"
+      sub={`Cambia serra o terrazza nella sede ${site}: il lotto tiene lo stesso codice. Solo alla conferma nasce il movimento.`}
       onClose={onClose}
       width="max-w-2xl"
       footer={
@@ -220,7 +254,7 @@ export function MoveModal({ items, toLocationId, onClose, onDone }: { items: Mov
       }
     >
       <div className="space-y-4">
-        <Field label="Verso" hint={sectors.length ? "L'area è divisa in settori: scegli il settore" : 'Serra o terrazza di arrivo, nella stessa sede. Per l\'altra sede usa Trasferisci.'}>
+        <Field label="Verso" hint={sectors.length ? "L'area è divisa in settori: scegli il settore" : 'Serra o terrazza di arrivo, nella stessa sede. Per l\'altra sede usa «Trasferisci ad altra sede».'}>
           {sectors.length ? (
             <Select value={to} onChange={(e) => setTo(e.target.value)}>
               <option value="">Scegli il settore…</option>
@@ -337,6 +371,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
   const [preview, setPreview] = useState<string[]>([]);
   const [addCode, setAddCode] = useState('');
   const [created, setCreated] = useState<any[] | null>(null);
+  const [closed, setClosed] = useState<LotRef[]>([]);
   const { busy, error, setError, run } = useAction();
 
   useEffect(() => {
@@ -397,10 +432,11 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
       });
       invalidate('/articles');
       toast(`Rinvaso registrato: nato ${r.lots.map((l: any) => l.code).join(', ')}`);
+      setClosed(r.closed_lots ?? []);
       setCreated(r.lots);
     });
 
-  if (created) return <PrintAfter lots={created} onClose={() => onDone({ lots: created })} title="Rinvaso registrato" />;
+  if (created) return <PrintAfter lots={created} closed={closed} onClose={() => onDone({ lots: created, closed })} title="Rinvaso registrato" />;
 
   return (
     <Modal
@@ -533,7 +569,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
 
 // ------------------------------------------------------------ Trasferimento tra sedi
 
-export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, onDone }: { lotId: number; fromLocationId?: number | null; toLocationId?: number | null; onClose: () => void; onDone: Done }) {
+export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, onDone, onSwitchToMove }: { lotId: number; fromLocationId?: number | null; toLocationId?: number | null; onClose: () => void; onDone: Done; onSwitchToMove?: () => void }) {
   const { user, meta, can } = useAuth();
   const toast = useToast();
   const lot = useLot(lotId);
@@ -555,10 +591,14 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
   const [res, setRes] = useState<Record<number, string>>({});
   const [preview, setPreview] = useState('');
   const [created, setCreated] = useState<any[] | null>(null);
+  const [closed, setClosed] = useState<LotRef[]>([]);
   const { busy, error, run } = useAction();
 
   const destLoc = meta?.locations.find((l) => l.id === Number(to));
-  const toSite = destLoc?.site_code ?? meta?.sites.find((s) => s.code !== lot?.site_code)?.code;
+  const [siteChoice, setSiteChoice] = useState('');
+  const toSite = siteChoice || destLoc?.site_code || meta?.sites.find((s) => s.code !== lot?.site_code && !s.archived)?.code;
+  // MAG-3: chi sceglie la sede in cui è già il lotto voleva solo cambiare serra
+  const sameSite = !!lot && toSite === lot.site_code;
   const sectorsOfTarget = meta?.locations.filter((l) => l.parent_id === Number(toLocationId)) ?? [];
 
   useEffect(() => {
@@ -591,22 +631,23 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
         },
       });
       toast(`Trasferimento registrato: nato ${r.lots[0].code}`);
+      setClosed(r.closed_lots ?? []);
       setCreated(r.lots);
     });
 
-  if (created) return <PrintAfter lots={created} onClose={() => onDone({ lots: created })} title="Trasferimento registrato" />;
+  if (created) return <PrintAfter lots={created} closed={closed} onClose={() => onDone({ lots: created, closed })} title="Trasferimento registrato" />;
   const sameVariety = (articles ?? []).filter((a) => a.variety_code === lot?.variety_code);
 
   return (
     <Modal
-      title="Trasferimento tra sedi"
-      sub="Nasce un lotto nuovo nella sede di arrivo. Ogni dato corretto resta nello storico con il valore precedente."
+      title="Trasferisci ad altra sede"
+      sub="Verso un'altra sede (es. da IT-001 a IT-002): nasce un lotto nuovo nella sede di arrivo. Ogni dato corretto resta nello storico con il valore precedente."
       onClose={onClose}
       width="max-w-3xl"
       footer={
         <>
           <Button variant="ghost" onClick={onClose}>Annulla</Button>
-          <Button variant="primary" loading={busy} disabled={!lot || !to || !qty} onClick={submit}>Conferma trasferimento</Button>
+          <Button variant="primary" loading={busy} disabled={!lot || !to || !qty || sameSite} onClick={submit}>Conferma trasferimento</Button>
         </>
       }
     >
@@ -614,7 +655,7 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
         <Loading />
       ) : (
         <div className="space-y-4">
-          <div className="flex items-center gap-3 rounded-lg bg-white p-3 ring-1 ring-line">
+          <div className={cx('flex items-center gap-3 rounded-lg bg-white p-3 ring-1 ring-line', sameSite && 'hidden')}>
             <div>
               <LotCode code={lot.code} />
               <div className="text-[12px] text-ink-3">{lot.site_code} · giacenza {n(lot.stock)}</div>
@@ -625,6 +666,20 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
               <div className="text-[12px] text-ink-3">{toSite} · anteprima codice</div>
             </div>
           </div>
+          <Field label="Sede di arrivo" className="sm:w-72">
+            <Select value={toSite ?? ''} onChange={(e) => { setSiteChoice(e.target.value); setTo(''); }}>
+              {meta?.sites.filter((s) => !s.archived || s.code === toSite).map((s) => (
+                <option key={s.code} value={s.code}>{s.code} · {s.name}{s.code === lot.site_code ? ' (sede attuale)' : ''}</option>
+              ))}
+            </Select>
+          </Field>
+          {sameSite && (
+            <div className="flex flex-wrap items-center gap-3 rounded-xl bg-amber-soft px-3.5 py-2.5 text-[13px] text-amber" role="status">
+              <span>Il lotto è già in {lot.site_code}. Per cambiare serra nella stessa sede usa <b>Sposta</b>: il lotto tiene il suo codice.</span>
+              {onSwitchToMove && <Button size="sm" variant="primary" icon={<MoveRight size={14} />} onClick={onSwitchToMove}>Apri Sposta</Button>}
+            </div>
+          )}
+          <div className={cx('space-y-4', sameSite && 'hidden')}>
           <div className="grid grid-cols-3 gap-3">
             <Field label="Pezzi trasferiti">
               <Input type="number" value={qty} onChange={(e) => setQty(e.target.value)} />
@@ -637,8 +692,8 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
                 ))}
               </Select>
             </Field>
-            <Field label="A (sede di arrivo)">
-              {sectorsOfTarget.length ? (
+            <Field label="A (serra o terrazza)">
+              {sectorsOfTarget.length && !siteChoice ? (
                 <Select value={to} onChange={(e) => setTo(e.target.value)}>
                   <option value="">Scegli il settore…</option>
                   {sectorsOfTarget.map((s) => <option key={s.id} value={s.id}>{locName(s.id)}</option>)}
@@ -690,6 +745,7 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
           <ReservationChoices lot={lot} taken={Number(qty) + Number(scrap || 0)} childCount={1} value={res} onChange={setRes} />
           <OperatorDate date={date} setDate={setDate} operator={operator} setOperator={setOperator} />
           <Field label="Note"><Textarea value={notes} onChange={(e) => setNotes(e.target.value)} /></Field>
+          </div>
           <ErrorBox>{error}</ErrorBox>
         </div>
       )}
@@ -701,7 +757,7 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
 
 export function ScrapModal({ lotId, locationId, onClose, onDone }: { lotId: number; locationId?: number | null; onClose: () => void; onDone: Done }) {
   const { user } = useAuth();
-  const toast = useToast();
+  const notifyClosed = useNotifyClosed();
   const lot = useLot(lotId);
   const [qty, setQty] = useState('');
   const [causale, setCausale] = useState<'scarto' | 'campione'>('scarto');
@@ -713,9 +769,9 @@ export function ScrapModal({ lotId, locationId, onClose, onDone }: { lotId: numb
   const { busy, error, run } = useAction();
   const submit = () =>
     run(async () => {
-      await api('/ops/unload', { body: { lot_id: lotId, location_id: loc ? Number(loc) : null, qty: Number(qty), causale, reason, date, operator, notes } });
-      toast(causale === 'scarto' ? `Scarto di ${qty} pz registrato` : `Campione di ${qty} pz registrato`);
-      onDone();
+      const r = await api('/ops/unload', { body: { lot_id: lotId, location_id: loc ? Number(loc) : null, qty: Number(qty), causale, reason, date, operator, notes } });
+      notifyClosed(r?.closed_lots, causale === 'scarto' ? `Scarto di ${n(Number(qty))} pz registrato` : `Campione di ${n(Number(qty))} pz registrato`);
+      onDone({ op_id: r?.op_id, closed: r?.closed_lots });
     });
   return (
     <Modal
@@ -773,6 +829,7 @@ export function MergeModal({ lotIds, onClose, onDone }: { lotIds: number[]; onCl
   const [preview, setPreview] = useState('');
   const [addCode, setAddCode] = useState('');
   const [created, setCreated] = useState<any[] | null>(null);
+  const [closed, setClosed] = useState<LotRef[]>([]);
   const { busy, error, run } = useAction();
   useEffect(() => {
     Promise.all(lotIds.map((id) => api(`/lots/${id}`))).then((ls) => {
@@ -807,9 +864,10 @@ export function MergeModal({ lotIds, onClose, onDone }: { lotIds: number[]; onCl
     run(async () => {
       const r = await api('/ops/merge', { body: { parents: lots!.map((l) => ({ lot_id: l.id, qty: Number(qty[l.id]) })), location_id: Number(location), date, operator, notes } });
       toast(`Unione registrata: nato ${r.lots[0].code}`);
+      setClosed(r.closed_lots ?? []);
       setCreated(r.lots);
     });
-  if (created) return <PrintAfter lots={created} onClose={() => onDone({ lots: created })} title="Unione registrata" />;
+  if (created) return <PrintAfter lots={created} closed={closed} onClose={() => onDone({ lots: created, closed })} title="Unione registrata" />;
   const total = lots?.reduce((s, l) => s + Number(qty[l.id] || 0), 0) ?? 0;
   return (
     <Modal
@@ -855,7 +913,7 @@ export function MergeModal({ lotIds, onClose, onDone }: { lotIds: number[]; onCl
 // ------------------------------------------------------------ Rettifica inventario
 
 export function AdjustModal({ lotId, locationId, onClose, onDone }: { lotId: number; locationId?: number | null; onClose: () => void; onDone: Done }) {
-  const toast = useToast();
+  const notifyClosed = useNotifyClosed();
   const lot = useLot(lotId);
   const [loc, setLoc] = useState(locationId ? String(locationId) : '');
   const [counted, setCounted] = useState('');
@@ -869,8 +927,8 @@ export function AdjustModal({ lotId, locationId, onClose, onDone }: { lotId: num
   const submit = () =>
     run(async () => {
       const r = await api('/ops/adjust', { body: { lot_id: lotId, location_id: Number(loc), counted: Number(counted), date } });
-      toast(r.diff === 0 ? 'Conteggio registrato: nessuna differenza' : `Rettifica ${r.diff > 0 ? '+' : ''}${r.diff} pz registrata`);
-      onDone();
+      notifyClosed(r.closed_lots, r.diff === 0 ? 'Conteggio registrato: nessuna differenza' : `Rettifica ${r.diff > 0 ? '+' : ''}${n(r.diff)} pz registrata`);
+      onDone({ op_id: r.op_id ?? undefined, closed: r.closed_lots });
     });
   return (
     <Modal
@@ -1016,9 +1074,9 @@ export function LabelModal({ lotIds, onClose }: { lotIds: number[]; onClose: () 
 }
 
 /** Dopo una trasformazione: proposta di stampa delle etichette dei figli */
-function PrintAfter({ lots, onClose, title }: { lots: { id: number; code: string }[]; onClose: () => void; title: string }) {
+function PrintAfter({ lots, onClose, title, closed = [] }: { lots: { id: number; code: string }[]; onClose: () => void; title: string; closed?: LotRef[] }) {
   const [print, setPrint] = useState(false);
-  const mobile = useLocation().pathname.startsWith('/m');
+  const mobile = isMobilePath(useLocation().pathname);
   if (print) return <LabelModal lotIds={lots.map((l) => l.id)} onClose={onClose} />;
   return (
     <Modal
@@ -1032,6 +1090,12 @@ function PrintAfter({ lots, onClose, title }: { lots: { id: number; code: string
       }
     >
       <p className="mb-3 text-sm text-ink-2">Nuov{lots.length > 1 ? 'i lotti' : 'o lotto'}:</p>
+      {closed.length > 0 && (
+        <div className="mb-3 flex items-start gap-2 rounded-xl bg-paper-2 px-3.5 py-2.5 text-[13px] text-ink-2 [&_a]:font-semibold [&_a]:text-leaf [&_a]:underline [&_a]:underline-offset-2" role="status">
+          <Archive size={16} className="mt-0.5 shrink-0" />
+          <ClosedLotsMessage lots={closed} mobile={mobile} />
+        </div>
+      )}
       <ul className="space-y-1">
         {lots.map((l) => (
           <li key={l.id}>

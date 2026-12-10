@@ -12,6 +12,7 @@ import { searchLots, lotTree, lotsInFolder, dashboard, lotDetail } from '../serv
 import { stockOf, costOf, stockAt, nowIso, materialStock } from '../services/core.js';
 import { sqmDays } from '../domain/costs.js';
 import { User, Permission } from '../domain/permissions.js';
+import { proposeSaleAllocation, saleLineMismatch, sellableFor } from '../domain/sales.js';
 
 let db: DB;
 let admin: User;
@@ -455,5 +456,86 @@ describe('Consultazione (§4.2, §4.5)', () => {
     const days = Math.round((Date.parse(new Date().toISOString().slice(0, 10)) - Date.parse('2026-07-01')) / 86400000);
     expect(rows.find((x: any) => x.lot_id === l.id)?.days_here).toBe(days);
     expect(dashboard(db, admin).areas.length).toBeGreaterThan(0);
+  });
+});
+
+describe('Fase 2: magazzino e vendite più chiari (MAG-2, VEN-1, VEN-2)', () => {
+  const todayIso = () => new Date().toISOString().slice(0, 10);
+  it('MAG-2: le operazioni dicono quali lotti hanno chiuso; la serra mostra i chiusi degli ultimi 30 giorni', () => {
+    const d = todayIso();
+    const a = receive(d, 100, 1);
+    const b = receive(d, 50, 1, 'V09-FICBEN', 'S3');
+    const part = ops.unload(db, admin, { lot_id: a.id, qty: 40, reason: 'moria', date: d });
+    expect(part.closed_lots).toEqual([]);
+    const all = ops.unload(db, admin, { lot_id: a.id, qty: 60, reason: 'moria', date: d });
+    expect(all.closed_lots).toEqual([{ id: a.id, code: a.code }]);
+    // Lo storno dello scarto riapre il lotto e non conta più tra gli scarti
+    expect(lotDetail(db, admin, a.id).stats.scrapped).toBe(100);
+    ops.reverseOp(db, admin, all.op_id, 'errore');
+    expect(lot(a.id).closed).toBe(0);
+    expect(lotDetail(db, admin, a.id).stats.scrapped).toBe(40);
+    ops.unload(db, admin, { lot_id: a.id, qty: 60, reason: 'moria', date: d });
+    // Uno spostamento totale non chiude il lotto; la vendita che lo svuota sì
+    const mv = ops.moveLots(db, admin, { date: d, moves: [{ lot_id: b.id, from_location_id: loc('IT-001', 'S3'), to_location_id: loc('IT-001', 'S4'), qty: 50 }] });
+    expect(mv.closed_lots).toEqual([]);
+    const s = issueSale(db, admin, { doc_type: 'DDT', number: '9', date: d, customer: 'C', lines: [{ article_code: 'V09-FICBEN', qty: 50, allocations: [{ lot_id: b.id, location_id: loc('IT-001', 'S4'), qty: 50 }] }] });
+    expect(s.closed_lots.map((x) => x.code)).toEqual([b.code]);
+    // Nella serra: senza interruttore niente chiusi; con l'interruttore il lotto chiuso compare solo dove stava alla chiusura
+    const s3 = (closed: boolean) => lotsInFolder(db, admin, { location_id: loc('IT-001', 'S3'), showClosed: closed }).map((r: any) => r.code);
+    const s4 = (closed: boolean) => lotsInFolder(db, admin, { location_id: loc('IT-001', 'S4'), showClosed: closed }).map((r: any) => r.code);
+    expect(s3(false)).toEqual([]);
+    expect(s3(true)).toEqual([a.code]);
+    expect(s4(true)).toEqual([b.code]);
+    expect(lotsInFolder(db, admin, { location_id: loc('IT-001', 'S3'), showClosed: true })[0]).toMatchObject({ status: 'chiuso', closed_at: d, pcs: 0 });
+    // Chiusi più di 30 giorni fa: non compaiono più
+    const old = receive('2026-07-01', 10, 1, 'V09-FICBEN', 'S5');
+    ops.unload(db, admin, { lot_id: old.id, qty: 10, reason: 'qualita', date: '2026-07-02' });
+    expect(lotsInFolder(db, admin, { location_id: loc('IT-001', 'S5'), showClosed: true })).toEqual([]);
+  });
+
+  const L = (id: number, birth: string, stock: number, extra: any = {}) => ({ id, code: `L${id}`, birth_date: birth, stock, reservations: [], positions: [{ location_id: 1, qty: stock }], ...extra });
+  it('VEN-1: proposta dal lotto più vecchio, salta i bloccati, rispetta le prenotazioni di altri clienti', () => {
+    const lots = [
+      L(3, '2026-05-01', 300),
+      L(1, '2026-01-10', 200, { reservations: [{ customer: 'Altro', qty: 50 }] }),
+      L(2, '2026-02-01', 400, { blocked: true }),
+      L(4, '2026-03-01', 100, { reservations: [{ customer: 'Garden Rossi', qty: 100 }] }),
+    ];
+    const p = proposeSaleAllocation(500, lots, ' garden rossi');
+    // L1 (più vecchio) dà 150 perché 50 sono di un altro cliente; L2 bloccato; L4 è prenotato proprio da questo cliente
+    expect(p.allocations).toEqual([
+      { lot_id: 1, location_id: 1, qty: 150 },
+      { lot_id: 4, location_id: 1, qty: 100 },
+      { lot_id: 3, location_id: 1, qty: 250 },
+    ]);
+    expect(p).toMatchObject({ assigned: 500, missing: 0 });
+    // Per un cliente diverso la prenotazione di Garden Rossi resta intatta
+    expect(sellableFor(lots[3], 'Altro')).toBe(0);
+    expect(proposeSaleAllocation(900, lots, 'Nuovo').missing).toBe(900 - (150 + 300));
+    expect(proposeSaleAllocation(0, lots).allocations).toEqual([]);
+  });
+  it('VEN-1: dentro un lotto prende prima la posizione più piena', () => {
+    const p = proposeSaleAllocation(120, [L(1, '2026-01-01', 150, { positions: [{ location_id: 7, qty: 50 }, { location_id: 8, qty: 100 }] })]);
+    expect(p.allocations).toEqual([{ lot_id: 1, location_id: 8, qty: 100 }, { lot_id: 1, location_id: 7, qty: 20 }]);
+  });
+  it('VEN-1: la proposta sui lotti disponibili del server si emette senza errori', () => {
+    const a = receive('2026-07-01', 100, 1);
+    const b = receive('2026-07-02', 100, 2, 'V09-FICBEN', 'S4');
+    ops.addReservation(db, admin, a.id, { customer: 'Altro', qty: 30 });
+    const lots = availableLots(db, 'V09-FICBEN');
+    expect(lots.map((l) => l.id)).toEqual([a.id, b.id]);
+    const p = proposeSaleAllocation(150, lots, 'Cliente');
+    expect(p.allocations.map((x) => [x.lot_id, x.qty])).toEqual([[a.id, 70], [b.id, 80]]);
+    issueSale(db, admin, { doc_type: 'DDT', number: '5', date: '2026-07-20', customer: 'Cliente', lines: [{ article_code: 'V09-FICBEN', qty: 150, allocations: p.allocations }] });
+    expect(stockOf(db, a.id)).toBe(30);
+  });
+  it('VEN-2: messaggio chiaro con i numeri, uguale sul server e nell\'interfaccia', () => {
+    expect(saleLineMismatch(1, 900, 1000)).toBe('Riga 1: la riga chiede 900 pezzi ma ne hai assegnati 1.000 ai lotti');
+    expect(saleLineMismatch(2, 500, 300)).toBe('Riga 2: la riga chiede 500 pezzi ma ne hai assegnati 300 ai lotti');
+    expect(saleLineMismatch(1, 1, 0)).toBe('Riga 1: la riga chiede 1 pezzo ma non ne hai assegnato nessuno ai lotti');
+    expect(saleLineMismatch(1, 10, 10)).toBeNull();
+    const a = receive('2026-07-01', 1000, 1);
+    expect(() => issueSale(db, admin, { doc_type: 'DDT', number: '1', date: '2026-07-20', customer: 'C', lines: [{ article_code: 'V09-FICBEN', qty: 900, allocations: [{ lot_id: a.id, location_id: loc('IT-001', 'S3'), qty: 1000 }] }] }))
+      .toThrow('Riga 1: la riga chiede 900 pezzi ma ne hai assegnati 1.000 ai lotti');
   });
 });

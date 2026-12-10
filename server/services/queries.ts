@@ -39,7 +39,30 @@ const LOT_SELECT = `SELECT l.*, a.description article_desc, a.variety_code, v.na
   FROM lots l JOIN articles a ON a.code = l.article_code JOIN varieties v ON v.code = a.variety_code
   LEFT JOIN materials m ON m.id = l.pot_material_id`;
 
-/** Lotti contenuti in una cartella del magazzino (sede, area o settore), una riga per posizione */
+/** Giorni in cui un lotto chiuso resta visibile nella cartella con «Mostra lotti chiusi» (MAG-2) */
+export const RECENT_CLOSED_DAYS = 30;
+
+/**
+ * Lotti chiusi di recente: data di chiusura (ultimo movimento) e posizioni da cui sono usciti gli ultimi pezzi.
+ * Servono a farli ritrovare nella serra dove stavano (MAG-2).
+ */
+function recentlyClosed(db: DB, lotIds: number[], days: number): Map<number, { closed_at: string; locations: Set<number> }> {
+  const out = new Map<number, { closed_at: string; locations: Set<number> }>();
+  if (!lotIds.length) return out;
+  const since = new Date(Date.now() - days * 86400000).toISOString().slice(0, 10);
+  for (const l of all(db, `SELECT id FROM lots WHERE closed = 1 AND cancelled = 0 AND id IN (${lotIds.map(() => '?').join(',')})`, ...lotIds)) {
+    const last = one(db, 'SELECT op_id, date FROM movements WHERE lot_id = ? ORDER BY id DESC LIMIT 1', l.id);
+    if (!last || last.date < since) continue;
+    const locs = all(db, 'SELECT DISTINCT location_id FROM movements WHERE lot_id = ? AND op_id = ? AND qty < 0', l.id, last.op_id).map((r) => r.location_id);
+    out.set(l.id, { closed_at: last.date, locations: new Set(locs) });
+  }
+  return out;
+}
+
+/**
+ * Lotti contenuti in una cartella del magazzino (sede, area o settore), una riga per posizione.
+ * Con showClosed compaiono anche i lotti chiusi negli ultimi 30 giorni, nella posizione da cui sono usciti.
+ */
 export function lotsInFolder(db: DB, user: User, inp: { site?: string; location_id?: number; showClosed?: boolean }) {
   const { byId, code } = locCodes(db);
   let locIds: number[];
@@ -60,10 +83,11 @@ export function lotsInFolder(db: DB, user: User, inp: { site?: string; location_
   const lotIds = [...new Set(rows.map((r) => r.lot_id))];
   if (!lotIds.length) return [];
   const lots = new Map(all(db, `${LOT_SELECT} WHERE l.id IN (${lotIds.map(() => '?').join(',')})`, ...lotIds).map((l) => [l.id, l]));
+  const closedRecent = inp.showClosed ? recentlyClosed(db, rows.filter((r) => r.pcs <= 0).map((r) => r.lot_id), RECENT_CLOSED_DAYS) : new Map();
   const t = todayIso();
   const showCost = can(user, 'vedi_costi');
   return rows
-    .filter((r) => inp.showClosed || r.pcs > 0)
+    .filter((r) => r.pcs > 0 || closedRecent.get(r.lot_id)?.locations.has(r.location_id))
     .map((r) => {
       const l = lots.get(r.lot_id);
       const stock = stockOf(db, l.id);
@@ -75,9 +99,10 @@ export function lotsInFolder(db: DB, user: User, inp: { site?: string; location_
         location_code: code(r.location_id), pcs: r.pcs, stock, reserved, available: stock - reserved,
         days_here: r.last_in ? daysBetween(r.last_in, t) : null, status: lotStatus(l), site_code: l.site_code,
         unit_cost: cost != null && stock > 0 ? round2(cost / stock) : null,
+        closed_at: closedRecent.get(l.id)?.closed_at ?? null,
       };
     })
-    .filter((r) => inp.showClosed || r.status !== 'annullato')
+    .filter((r) => r.status !== 'annullato')
     .sort((a, b) => a.code.localeCompare(b.code));
 }
 
@@ -205,7 +230,7 @@ export function lotDetail(db: DB, user: User, id: number) {
     inventory: all(db, 'SELECT i.*, u.full_name user_name FROM inventory_counts i LEFT JOIN users u ON u.id = i.user_id WHERE i.lot_id = ? ORDER BY i.date DESC', id).map((i) => ({ ...i, location_code: code(i.location_id) })),
     stats: {
       sold: Number(one(db, "SELECT COALESCE(-SUM(qty),0) s FROM movements WHERE lot_id = ? AND causale = 'vendita'", id).s),
-      scrapped: Number(one(db, "SELECT COALESCE(-SUM(qty),0) s FROM movements WHERE lot_id = ? AND causale = 'scarto'", id).s),
+      scrapped: Number(one(db, "SELECT COALESCE(-SUM(qty),0) s FROM movements WHERE lot_id = ? AND causale IN ('scarto', 'storno_scarto')", id).s),
     },
     next_child_code: (() => {
       try {
@@ -226,7 +251,7 @@ export function lotTree(db: DB, id: number) {
       id: l.id, code: l.code, short_code: shortLotCode(l.code), article_code: l.article_code, origin: l.origin, birth_date: l.birth_date, site_code: l.site_code,
       initial_qty: l.initial_qty, stock: stockOf(db, l.id), status: lotStatus(l), supplier: l.supplier,
       sold: Number(one(db, "SELECT COALESCE(-SUM(qty),0) s FROM movements WHERE lot_id = ? AND causale = 'vendita'", l.id).s),
-      scrapped: Number(one(db, "SELECT COALESCE(-SUM(qty),0) s FROM movements WHERE lot_id = ? AND causale = 'scarto'", l.id).s),
+      scrapped: Number(one(db, "SELECT COALESCE(-SUM(qty),0) s FROM movements WHERE lot_id = ? AND causale IN ('scarto', 'storno_scarto')", l.id).s),
     };
   };
   const parentsOf = (x: number) => all(db, 'SELECT parent_id, qty FROM genealogy WHERE child_id = ?', x);

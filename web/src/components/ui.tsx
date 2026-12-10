@@ -1,4 +1,4 @@
-import { ReactNode, useEffect, useState, useCallback, createContext, useContext, InputHTMLAttributes, SelectHTMLAttributes, ButtonHTMLAttributes, TextareaHTMLAttributes, forwardRef } from 'react';
+import { ReactNode, useEffect, useRef, useState, useCallback, createContext, useContext, InputHTMLAttributes, SelectHTMLAttributes, ButtonHTMLAttributes, TextareaHTMLAttributes, forwardRef } from 'react';
 import { X, Loader2, AlertTriangle, CheckCircle2, Lightbulb, ChevronDown } from 'lucide-react';
 import { api } from '../lib/api';
 import { shortCode, sitePrefix } from '../lib/format';
@@ -33,13 +33,14 @@ export function useFetch<T = any>(path: string | null, query?: Record<string, an
 
 // ------------------------------------------------------------ Toast
 
-const ToastCtx = createContext<(msg: string, kind?: 'ok' | 'err') => void>(() => {});
+/** Messaggio di conferma. Può contenere link (es. alla scheda di un lotto chiuso): in quel caso passa una durata più lunga. */
+const ToastCtx = createContext<(msg: ReactNode, kind?: 'ok' | 'err', ms?: number) => void>(() => {});
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<{ id: number; msg: string; kind: 'ok' | 'err' }[]>([]);
-  const push = useCallback((msg: string, kind: 'ok' | 'err' = 'ok') => {
+  const [items, setItems] = useState<{ id: number; msg: ReactNode; kind: 'ok' | 'err' }[]>([]);
+  const push = useCallback((msg: ReactNode, kind: 'ok' | 'err' = 'ok', ms?: number) => {
     const id = Date.now() + Math.random();
     setItems((x) => [...x, { id, msg, kind }]);
-    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), kind === 'err' ? 7000 : 3500);
+    setTimeout(() => setItems((x) => x.filter((i) => i.id !== id)), ms ?? (kind === 'err' ? 7000 : 3500));
   }, []);
   return (
     <ToastCtx.Provider value={push}>
@@ -48,7 +49,8 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {items.map((t) => (
           <div key={t.id} className={cx('rise flex max-w-md items-start gap-2.5 rounded-2xl px-4 py-3 text-sm shadow-xl ring-1', t.kind === 'ok' ? 'bg-night text-white ring-night' : 'bg-rust-soft text-rust ring-rust/30')}>
             {t.kind === 'ok' ? <CheckCircle2 size={18} className="mt-px shrink-0 text-moss" /> : <AlertTriangle size={18} className="mt-px shrink-0" />}
-            <span>{t.msg}</span>
+            <span className="min-w-0 [&_a]:font-semibold [&_a]:text-lime [&_a]:underline [&_a]:underline-offset-2">{t.msg}</span>
+            <button onClick={() => setItems((x) => x.filter((i) => i.id !== t.id))} className={cx('-mr-1 ml-auto shrink-0 rounded-full p-0.5 opacity-60 hover:opacity-100', t.kind === 'ok' ? 'text-white' : 'text-rust')} aria-label="Chiudi messaggio"><X size={14} /></button>
           </div>
         ))}
       </div>
@@ -114,6 +116,84 @@ export function Checkbox({ checked, onChange, label }: { checked: boolean; onCha
       <input type="checkbox" className="h-4 w-4 accent-[var(--color-leaf)]" checked={checked} onChange={(e) => onChange(e.target.checked)} />
       {label}
     </label>
+  );
+}
+
+/**
+ * Pulsante con menu a tendina («Altre azioni»). Accessibile: frecce su/giù, Esc chiude e riporta il focus al pulsante.
+ * Ogni voce può avere una riga di spiegazione.
+ */
+export type MenuItem = { id: string; label: ReactNode; hint?: ReactNode; icon?: ReactNode; onSelect: () => void; disabled?: boolean; danger?: boolean };
+export function MenuButton({ label, icon, items, size = 'md', align = 'right', className }: { label: ReactNode; icon?: ReactNode; items: MenuItem[]; size?: 'sm' | 'md'; align?: 'left' | 'right'; className?: string }) {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ top: number; left?: number; right?: number }>({ top: 0 });
+  const btn = useRef<HTMLButtonElement>(null);
+  const menu = useRef<HTMLDivElement>(null);
+  const focusItem = (dir: 1 | -1 | 0) => {
+    const els = [...(menu.current?.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not([disabled])') ?? [])];
+    if (!els.length) return;
+    const i = els.indexOf(document.activeElement as HTMLButtonElement);
+    els[dir === 0 ? 0 : (i + dir + els.length) % els.length].focus();
+  };
+  // Posizione fissa calcolata dal pulsante: il menu non viene tagliato dai riquadri con overflow nascosto
+  const toggle = () => {
+    const r = btn.current?.getBoundingClientRect();
+    if (r) setPos(align === 'right' ? { top: r.bottom + 6, right: Math.max(8, window.innerWidth - r.right) } : { top: r.bottom + 6, left: Math.min(r.left, window.innerWidth - 296) });
+    setOpen((o) => !o);
+  };
+  useEffect(() => {
+    if (!open) return;
+    focusItem(0);
+    const away = (e: Event) => {
+      if (!menu.current?.contains(e.target as Node) && !btn.current?.contains(e.target as Node)) setOpen(false);
+    };
+    const close = () => setOpen(false);
+    document.addEventListener('mousedown', away);
+    window.addEventListener('resize', close);
+    window.addEventListener('scroll', close, true);
+    return () => {
+      document.removeEventListener('mousedown', away);
+      window.removeEventListener('resize', close);
+      window.removeEventListener('scroll', close, true);
+    };
+  }, [open]);
+  if (!items.length) return null;
+  return (
+    <div className={cx('relative inline-block', className)}>
+      <Button ref={btn} size={size} icon={icon} aria-haspopup="menu" aria-expanded={open} onClick={toggle} onKeyDown={(e) => { if (e.key === 'ArrowDown' && !open) { e.preventDefault(); toggle(); } }}>
+        {label}
+        <ChevronDown size={14} className={cx('transition-transform', open && 'rotate-180')} />
+      </Button>
+      {open && (
+        <div
+          ref={menu}
+          role="menu"
+          style={pos}
+          className="rise fixed z-40 w-72 max-w-[calc(100vw-16px)] overflow-hidden rounded-2xl bg-white py-1.5 shadow-2xl ring-1 ring-ink/5"
+          onKeyDown={(e) => {
+            if (e.key === 'ArrowDown') { e.preventDefault(); focusItem(1); }
+            if (e.key === 'ArrowUp') { e.preventDefault(); focusItem(-1); }
+            if (e.key === 'Escape' || e.key === 'Tab') { e.stopPropagation(); setOpen(false); if (e.key === 'Escape') btn.current?.focus(); }
+          }}
+        >
+          {items.map((it) => (
+            <button
+              key={it.id}
+              role="menuitem"
+              disabled={it.disabled}
+              className={cx('flex w-full items-start gap-2.5 px-4 py-2 text-left text-[13px] outline-none hover:bg-paper focus-visible:bg-lime-soft disabled:cursor-not-allowed disabled:opacity-45 disabled:hover:bg-transparent', it.danger ? 'text-rust' : 'text-ink')}
+              onClick={() => { setOpen(false); it.onSelect(); }}
+            >
+              {it.icon && <span className="mt-0.5 shrink-0 text-ink-2">{it.icon}</span>}
+              <span className="min-w-0">
+                <span className="block font-semibold">{it.label}</span>
+                {it.hint && <span className="block text-[11.5px] font-normal leading-snug text-ink-3">{it.hint}</span>}
+              </span>
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
   );
 }
 

@@ -1,10 +1,10 @@
 import { useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
-import { Repeat2, Trash, Truck, ClipboardCheck, Printer, Lock, Unlock, Undo2, ImagePlus, Merge, MoveRight, Archive } from 'lucide-react';
+import { Repeat2, Trash, Truck, ClipboardCheck, Printer, Lock, Unlock, Undo2, ImagePlus, Merge, MoveRight, Archive, MoreHorizontal } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api, uploadImage } from '../lib/api';
 import { n, date, dateTime, eur, eur3, ORIGIN_LABEL, causale, KIND_LABEL, REASON_LABEL, COST_KIND, OP_LABEL, today, monthLabel } from '../lib/format';
-import { useFetch, PageHeader, Card, Badge, LotCode, Loading, ErrorBox, Th, Td, Button, Tabs, Input, Textarea, Field, Modal, useAction, useToast, Empty, cx, InfoBox } from '../components/ui';
+import { useFetch, PageHeader, Card, Badge, LotCode, Loading, ErrorBox, Th, Td, Button, Tabs, Input, Textarea, Field, Modal, useAction, useToast, Empty, cx, InfoBox, MenuButton, MenuItem } from '../components/ui';
 import { RepotModal, ScrapModal, TransferModal, AdjustModal, BlockModal, LabelModal, MergeModal, MoveModal } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
 
@@ -33,6 +33,29 @@ export function ReverseModal({ op, onClose, onDone }: { op: { id: number; type: 
         <Field label="Perché lo annulli?" hint="Resta nello storico insieme allo storno."><Textarea autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="Es. quantità sbagliata, serra sbagliata…" /></Field>
         <ErrorBox>{error}</ErrorBox>
       </div>
+    </Modal>
+  );
+}
+
+/** «Storna»: sceglie l'operazione da annullare tra quelle del lotto che si possono ancora stornare */
+const reversible = (m: any) => !m.reversed_by && !m.op_reversal_of && !m.sale_doc_id && m.op_type !== 'costi_indiretti';
+function ReversePicker({ movements, onPick, onClose }: { movements: any[]; onPick: (op: { id: number; type: string; date: string }) => void; onClose: () => void }) {
+  const ops = [...new Map(movements.filter(reversible).map((m) => [m.op_id, m])).values()].reverse();
+  return (
+    <Modal title="Storna un'operazione" sub="Scegli l'operazione sbagliata: nasce un movimento opposto, l'originale resta nello storico." onClose={onClose} footer={<Button variant="ghost" onClick={onClose}>Chiudi</Button>}>
+      {ops.length ? (
+        <ul className="divide-y divide-line">
+          {ops.map((m) => (
+            <li key={m.op_id} className="flex items-center justify-between gap-3 py-2.5 text-[13px]">
+              <div>
+                <div className="font-semibold">{OP_LABEL[m.op_type] ?? causale(m.causale)} <span className="font-normal text-ink-3">· {date(m.date)}</span></div>
+                <div className="text-[12px] text-ink-3">{causale(m.causale)} · <span className="num">{m.qty > 0 ? '+' : ''}{n(m.qty)} pz</span> · {m.location_code}{m.user_name ? ` · ${m.user_name}` : ''}</div>
+              </div>
+              <Button size="sm" variant="danger" icon={<Undo2 size={13} />} onClick={() => onPick({ id: m.op_id, type: m.op_type, date: m.date })}>Storna</Button>
+            </li>
+          ))}
+        </ul>
+      ) : <Empty>Nessuna operazione da stornare su questo lotto. Le vendite si annullano dalla pagina Vendite.</Empty>}
     </Modal>
   );
 }
@@ -82,22 +105,28 @@ export default function LotDetail() {
         sub={<><span className="font-mono">{lot.article_code}</span> · {lot.article_desc} · {ORIGIN_LABEL[lot.origin]} del {date(lot.birth_date)}</>}
         actions={
           <>
-            {can('sposta') && <Button disabled={!open} variant="primary" icon={<MoveRight size={15} />} onClick={() => setModal({ t: 'move' })}>Sposta</Button>}
-            {can('rinvasa') && <Button disabled={!open} icon={<Repeat2 size={15} />} onClick={() => setModal({ t: 'repot' })}>Rinvasa</Button>}
-            {can('rinvasa') && <Button disabled={!open} icon={<Merge size={15} />} onClick={() => setModal({ t: 'merge' })}>Unisci</Button>}
-            {can('scarta') && <Button disabled={!open} icon={<Trash size={15} />} onClick={() => setModal({ t: 'scrap' })}>Scarta</Button>}
-            {can('trasferisci') && <Button disabled={!open} icon={<Truck size={15} />} onClick={() => setModal({ t: 'transfer' })}>Trasferisci</Button>}
-            {can('rettifiche') && !lot.cancelled && <Button icon={<ClipboardCheck size={15} />} onClick={() => setModal({ t: 'adjust' })}>Rettifica</Button>}
-            {user?.is_admin && !lot.cancelled && !lot.closed && (
-              <Button variant={lot.blocked ? 'primary' : 'danger'} icon={lot.blocked ? <Unlock size={15} /> : <Lock size={15} />} onClick={() => setModal({ t: 'block' })}>{lot.blocked ? 'Sblocca' : 'Blocca'}</Button>
-            )}
+            {/* MAG-3/MAG-4: le azioni di tutti i giorni in evidenza, Sposta per prima; le altre nel menu */}
+            {can('sposta') && <Button disabled={!open} variant="primary" icon={<MoveRight size={15} />} title="Cambia serra o terrazza nella stessa sede: il lotto tiene il suo codice" onClick={() => setModal({ t: 'move' })}>Sposta in altra serra</Button>}
+            {can('rinvasa') && <Button disabled={!open} icon={<Repeat2 size={15} />} title="Vaso nuovo: nasce un lotto figlio con il nuovo articolo" onClick={() => setModal({ t: 'repot' })}>Rinvasa</Button>}
+            {can('scarta') && <Button disabled={!open} icon={<Trash size={15} />} title="Piante morte, malate o di scarto, oppure campioni" onClick={() => setModal({ t: 'scrap' })}>Scarta</Button>}
             <Button icon={<Printer size={15} />} onClick={() => setModal({ t: 'label' })}>Etichetta</Button>
+            <MenuButton
+              label="Altre azioni"
+              icon={<MoreHorizontal size={15} />}
+              items={([
+                can('rinvasa') && { id: 'merge', label: 'Unisci', hint: 'Più lotti dello stesso articolo e vaso diventano uno', icon: <Merge size={15} />, disabled: !open, onSelect: () => setModal({ t: 'merge' }) },
+                can('trasferisci') && { id: 'transfer', label: 'Trasferisci ad altra sede', hint: 'Verso l\'altra sede: nasce un lotto nuovo', icon: <Truck size={15} />, disabled: !open, onSelect: () => setModal({ t: 'transfer' }) },
+                can('rettifiche') && !lot.cancelled && { id: 'adjust', label: 'Rettifica inventario', hint: 'Correggi i pezzi dopo un conteggio', icon: <ClipboardCheck size={15} />, onSelect: () => setModal({ t: 'adjust' }) },
+                user?.is_admin && !lot.cancelled && !lot.closed && { id: 'block', label: lot.blocked ? 'Sblocca' : 'Blocca', hint: lot.blocked ? 'Torna vendibile e spostabile' : 'Non si potrà vendere, spostare né trasformare', icon: lot.blocked ? <Unlock size={15} /> : <Lock size={15} />, danger: !lot.blocked, onSelect: () => setModal({ t: 'block' }) },
+                can('rettifiche') && { id: 'reverse', label: 'Storna un\'operazione', hint: 'Annulla un movimento sbagliato con un movimento opposto', icon: <Undo2 size={15} />, onSelect: () => setModal({ t: 'reverse-pick' }) },
+              ].filter(Boolean) as MenuItem[])}
+            />
           </>
         }
       />
       {lot.closed && !lot.cancelled ? (
         <div className="mb-4 flex items-start gap-2.5 rounded-2xl bg-paper-2 px-4 py-3 text-[13.5px] text-ink-2">
-          <Archive size={17} className="mt-0.5 shrink-0" /> <div><b className="text-ink">Lotto chiuso:</b> la giacenza è arrivata a zero. Resta consultabile con tutta la sua storia; non riceve altri movimenti, salvo storni.</div>
+          <Archive size={17} className="mt-0.5 shrink-0" /> <div><b className="text-ink">Lotto chiuso:</b> la giacenza è arrivata a zero. Resta consultabile in <Link to="/lotti?stato=chiusi" className="font-semibold text-leaf hover:underline">Lotti › Chiusi</Link> e nello <Link to="/movimenti" className="font-semibold text-leaf hover:underline">Storico</Link>, con tutta la sua storia; non riceve altri movimenti, salvo storni.</div>
         </div>
       ) : null}
       {lot.blocked ? (
@@ -217,7 +246,7 @@ export default function LotDetail() {
                     <Td className="text-[12px]">{m.document ?? ''}{m.customer ? ` · ${m.customer}` : ''}{m.op_notes && <div className="text-ink-3">{m.op_notes}</div>}</Td>
                     <Td className="text-[12px]">{m.user_name}{m.operator && m.operator !== m.user_name ? <div className="text-ink-3">{m.operator}</div> : null}</Td>
                     <Td className="text-right">
-                      {can('rettifiche') && !m.reversed_by && !m.op_reversal_of && !m.sale_doc_id && m.op_type !== 'costi_indiretti' && (
+                      {can('rettifiche') && reversible(m) && (
                         <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={() => setModal({ t: 'reverse', op: { id: m.op_id, type: m.op_type, date: m.date } })}>Annulla</Button>
                       )}
                       {m.sale_doc_id && !m.reversed_by && <Link to="/vendite" className="text-[12px] text-leaf hover:underline">Documento</Link>}
@@ -403,7 +432,8 @@ export default function LotDetail() {
       {modal?.t === 'repot' && <RepotModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} />}
       {modal?.t === 'merge' && <MergeModal lotIds={[lot.id]} onClose={() => setModal(null)} onDone={done} />}
       {modal?.t === 'scrap' && <ScrapModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.t === 'transfer' && <TransferModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.t === 'transfer' && <TransferModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} onSwitchToMove={can('sposta') ? () => setModal({ t: 'move' }) : undefined} />}
+      {modal?.t === 'reverse-pick' && <ReversePicker movements={lot.movements} onClose={() => setModal(null)} onPick={(op) => setModal({ t: 'reverse', op })} />}
       {modal?.t === 'adjust' && <AdjustModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} />}
       {modal?.t === 'block' && <BlockModal lot={lot} onClose={() => setModal(null)} onDone={done} />}
       {modal?.t === 'label' && <LabelModal lotIds={[lot.id]} onClose={() => setModal(null)} />}

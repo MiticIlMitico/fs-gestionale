@@ -2,7 +2,7 @@ import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { Lock, ArrowRight, ArrowUpRight, PackagePlus, Sprout, FolderTree, Repeat2, Receipt, ClipboardCheck, Boxes, Bookmark, Euro, Activity, Warehouse as GreenhouseIcon, Sun, TrendingUp, TrendingDown, History } from 'lucide-react';
 import { useAuth } from '../lib/auth';
-import { n, eur, date, OP_LABEL, REASON_LABEL, monthLabel } from '../lib/format';
+import { n, eur, date, OP_LABEL, REASON_LABEL, monthLabel, plural, lotsPlants } from '../lib/format';
 import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx, Button, useAction, useToast } from '../components/ui';
 import { PotPicker, defaultPotFor } from '../components/LotActions';
 import { api } from '../lib/api';
@@ -103,8 +103,8 @@ function StockPanel({ trend, sites, total }: { trend: { month: string; pcs: numb
                 <span className="h-2.5 w-2.5 rounded-full" style={{ background: SITE_COLORS[i % SITE_COLORS.length] }} />
                 <span className="font-bold">{s.code}</span>
                 <span className="text-ink-3">{s.name}</span>
-                <span className="num font-semibold">{n(s.pcs)} pz</span>
-                <span className="text-ink-3">· {s.lots} lotti</span>
+                <span className="num font-semibold">{plural(s.pcs, 'pianta', 'piante')}</span>
+                <span className="text-ink-3">· {plural(s.lots, 'lotto', 'lotti')}</span>
               </li>
             ))}
           </ul>
@@ -254,13 +254,13 @@ function AreasMap({ areas, sites }: { areas: any[]; sites: any[] }) {
           <div key={s.code}>
             <div className="mb-2 flex items-baseline justify-between">
               <div className="text-[13px] font-bold">{s.code} <span className="font-medium text-ink-3">· {s.name}</span></div>
-              <div className="num text-[12.5px] text-ink-3">{n(s.pcs)} pz · {s.lots} lotti</div>
+              <div className="num text-[12.5px] text-ink-3">{lotsPlants(s.lots, s.pcs)}</div>
             </div>
             <div className="grid grid-cols-[repeat(auto-fill,minmax(92px,1fr))] gap-2">
               {list.map((a) => {
                 const k = a.pcs / max;
                 return (
-                  <Link key={a.id} to={`/magazzino?loc=${a.id}`} title={`${a.code}: ${n(a.pcs)} pezzi in ${a.lots} lotti`}
+                  <Link key={a.id} to={`/magazzino?loc=${a.id}`} title={`${a.code}: ${lotsPlants(a.lots, a.pcs)}`}
                     className="group relative overflow-hidden rounded-2xl bg-paper px-3 py-2.5 transition-colors hover:bg-paper-2">
                     <div className="absolute inset-x-0 bottom-0 bg-lime/45 transition-[height]" style={{ height: `${Math.max(a.pcs ? 8 : 0, k * 100)}%` }} />
                     <div className="relative">
@@ -269,7 +269,7 @@ function AreasMap({ areas, sites }: { areas: any[]; sites: any[] }) {
                         {a.code}
                       </div>
                       <div className="num mt-1 text-[15px] font-bold leading-none">{a.pcs ? n(a.pcs) : '—'}</div>
-                      <div className="text-[11px] text-ink-3">{a.lots ? (a.lots === 1 ? '1 lotto' : `${a.lots} lotti`) : 'vuota'}</div>
+                      <div className="text-[11px] text-ink-3">{a.lots ? `${a.pcs === 1 ? 'pianta' : 'piante'} in ${plural(a.lots, 'lotto', 'lotti')}` : 'vuota'}</div>
                     </div>
                   </Link>
                 );
@@ -350,7 +350,7 @@ export default function Dashboard() {
           <div className="min-w-0">
             <div className="inline-flex items-center gap-2 rounded-full bg-white/70 px-3 py-1 text-[12px] font-semibold capitalize text-ink-2">{todayLabel}</div>
             <h1 className="mt-4 text-[32px] font-extrabold leading-[1.04] tracking-[-0.035em] sm:text-[40px] @5xl:text-[44px]">{greeting()},<br />{user?.full_name.split(' ')[0]}</h1>
-            <p className="mt-3 max-w-md text-[14.5px] leading-relaxed text-ink-2">Oggi hai <b className="text-ink">{n(totalPcs)} piante</b> in <b className="text-ink">{n(d.totals.open_lots)} lotti</b> aperti{d.blocked.length ? <>, e <Link to="/lotti" className="font-semibold text-rust underline decoration-rust/30 underline-offset-2 hover:decoration-rust">{d.blocked.length === 1 ? '1 è bloccato' : `${d.blocked.length} sono bloccati`}</Link></> : null}.</p>
+            <p className="mt-3 max-w-md text-[14.5px] leading-relaxed text-ink-2">Oggi hai <b className="text-ink">{plural(totalPcs, 'pianta', 'piante')}</b> in <b className="text-ink">{plural(d.totals.open_lots, 'lotto', 'lotti')}</b> {d.totals.open_lots === 1 ? 'aperto' : 'aperti'}{d.blocked.length ? <>, e <Link to="/lotti" className="font-semibold text-rust underline decoration-rust/30 underline-offset-2 hover:decoration-rust">{d.blocked.length === 1 ? '1 è bloccato' : `${d.blocked.length} sono bloccati`}</Link></> : null}.</p>
             <div className="mt-7 grid max-w-[480px] grid-cols-2 gap-3">
               <Link to="/lotti" className="glass group rounded-2xl p-4 transition-colors hover:bg-white/80">
                 <div className="flex items-center justify-between text-[12.5px] font-semibold text-ink-2">Disponibili alla vendita <ArrowUpRight size={15} className="text-ink-3 transition-transform group-hover:-translate-y-0.5 group-hover:translate-x-0.5 group-hover:text-ink" /></div>

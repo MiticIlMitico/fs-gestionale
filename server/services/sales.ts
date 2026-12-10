@@ -2,15 +2,16 @@
 import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, fail } from '../domain/permissions.js';
 import { costOut } from '../domain/costs.js';
+import { saleLineMismatch } from '../domain/sales.js';
 import {
-  getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosed, createOp, addMove, addCost,
+  getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosedMany, createOp, addMove, addCost,
   checkDate, posInt, nowIso, locationCode, getLocation, stockByLocation,
 } from './core.js';
 import { reverseOp } from './ops.js';
 
 /** Funzione 1 per il settore vendite: lotti disponibili per articolo */
 export function availableLots(db: DB, articleCode: string) {
-  const lots = all(db, 'SELECT * FROM lots WHERE article_code = ? AND closed = 0 AND cancelled = 0 ORDER BY code', articleCode);
+  const lots = all(db, 'SELECT * FROM lots WHERE article_code = ? AND closed = 0 AND cancelled = 0 ORDER BY birth_date, code', articleCode);
   return lots.map((l) => {
     const stock = stockOf(db, l.id);
     const reserved = reservedOf(db, l.id);
@@ -54,7 +55,8 @@ export function issueSale(
       const qty = posInt(line.qty, `Riga ${i + 1}, quantità`);
       const allocs = (line.allocations ?? []).filter((a) => Number(a.qty) > 0);
       const sum = allocs.reduce((s, a) => s + posInt(a.qty, 'Quantità dal lotto'), 0);
-      if (sum !== qty) fail(`Riga ${i + 1}: scegliere da quali lotti scalare tutti i ${qty} pz (assegnati ${sum})`);
+      const mismatch = saleLineMismatch(i + 1, qty, sum);
+      if (mismatch) fail(mismatch);
       const lineId = insert(db, 'sales_lines', { doc_id: docId, article_code: line.article_code, qty });
       for (const a of allocs) {
         const lot = getLot(db, Number(a.lot_id));
@@ -76,8 +78,7 @@ export function issueSale(
         lotsTouched.add(lot.id);
       }
     });
-    lotsTouched.forEach((id) => refreshClosed(db, id));
-    return { doc_id: docId, op_id: opId };
+    return { doc_id: docId, op_id: opId, closed_lots: refreshClosedMany(db, lotsTouched) };
   });
 }
 

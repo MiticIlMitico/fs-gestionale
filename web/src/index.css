@@ -55,6 +55,10 @@ body {
 @keyframes rise { from { transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .rise { animation: rise .35s cubic-bezier(.2,.7,.2,1) both; }
 @media (prefers-reduced-motion: reduce) { .rise { animation: none; } }
+/* Riga appena aggiunta (RIC-1): un lampo leggero; con «riduci movimento» solo un bordo fermo per qualche istante */
+@keyframes flash-new { from { background-color: var(--color-lime-soft); box-shadow: 0 0 0 3px var(--color-lime); } to { box-shadow: 0 0 0 3px transparent; } }
+@media (prefers-reduced-motion: no-preference) { .flash-new { animation: flash-new 1.6s ease-out; } }
+@media (prefers-reduced-motion: reduce) { .flash-new { box-shadow: 0 0 0 3px var(--color-lime); } }
 ::selection { background: #dcefb8; }
 .scroll-thin::-webkit-scrollbar { width: 8px; height: 8px; }
 .scroll-thin::-webkit-scrollbar-thumb { background: #c9cfc3; border-radius: 8px; }

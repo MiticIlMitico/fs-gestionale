@@ -3,7 +3,7 @@ import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, requireAdmin, fail, can } from '../domain/permissions.js';
 import { costOut, allocate, round2 } from '../domain/costs.js';
 import {
-  getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosed, nextRootCode, nextChildCode,
+  getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosed, refreshClosedMany, nextRootCode, nextChildCode,
   ensureDestination, takeFrom, createOp, addMove, addCost, logChange, createLot, checkDate, posInt, nowIso,
   lastPrice, getLocation, locationCode, resolvePot, checkPot, lotPotProblem,
 } from './core.js';
@@ -132,6 +132,7 @@ export function moveLots(db: DB, user: User, inp: { moves: MoveInput[]; date: st
   return tx(db, () => {
     const opId = createOp(db, user, { type: 'spostamento', date, operator: inp.operator, notes: inp.notes });
     let scrapOp: number | null = null;
+    const closed: { id: number; code: string }[] = [];
     for (const m of inp.moves) {
       const lot = getLot(db, Number(m.lot_id));
       ensureOperable(lot, 'spostare');
@@ -155,9 +156,9 @@ export function moveLots(db: DB, user: User, inp: { moves: MoveInput[]; date: st
         scrapOp ??= createOp(db, user, { type: 'scarto', date, operator: inp.operator, notes: 'Scarto durante lo spostamento', linked_op: opId });
         addMove(db, user, scrapOp, { lot_id: lot.id, location_id: from.id, qty: -scrap, kind: 'scarico', causale: 'scarto', reason, date });
       }
-      refreshClosed(db, lot.id);
+      closed.push(...refreshClosedMany(db, [lot.id]));
     }
-    return { op_id: opId, scrap_op_id: scrapOp };
+    return { op_id: opId, scrap_op_id: scrapOp, closed_lots: closed };
   });
 }
 
@@ -182,8 +183,7 @@ export function unload(
     for (const p of parts) addMove(db, user, opId, { lot_id: lot.id, location_id: p.location_id, qty: -p.qty, kind: 'scarico', causale, reason, date });
     // Lo scarto non porta via costo: resta sulle piante sopravvissute (§5.4). Il campione esce al costo unitario.
     if (causale === 'campione') addCost(db, lot.id, opId, date, 'uscita', -costOut(cost, stock, qty), `Campione/omaggio ${qty} pz`);
-    refreshClosed(db, lot.id);
-    return { op_id: opId };
+    return { op_id: opId, closed_lots: refreshClosedMany(db, [lot.id]) };
   });
 }
 
@@ -207,16 +207,17 @@ export function inventoryAdjust(
     const diff = counted - expected;
     if (lot.closed && diff > 0) fail(`Il lotto ${lot.code} è chiuso: non riceve altri movimenti (R13)`);
     let opId: number | null = null;
+    let closed: { id: number; code: string }[] = [];
     if (diff !== 0) {
       opId = createOp(db, user, { type: 'rettifica', date, notes: inp.notes || `Inventario: attesi ${expected}, contati ${counted}` });
       addMove(db, user, opId, {
         lot_id: lot.id, location_id: loc.id, qty: diff, kind: diff > 0 ? 'carico' : 'scarico',
         causale: diff > 0 ? 'rettifica_positiva' : 'rettifica_negativa', reason: 'inventario', date,
       });
-      refreshClosed(db, lot.id);
+      closed = refreshClosedMany(db, [lot.id]);
     }
     insert(db, 'inventory_counts', { date, lot_id: lot.id, location_id: loc.id, counted, expected, diff, op_id: opId, user_id: user.id, created_at: nowIso() });
-    return { op_id: opId, expected, counted, diff };
+    return { op_id: opId, expected, counted, diff, closed_lots: closed };
   });
 }
 
@@ -377,8 +378,7 @@ export function repot(
       parents.forEach((p) => insert(db, 'genealogy', { parent_id: p.lot.id, child_id: created[0].id, qty: p.qty, op_id: opId }));
     }
     moveReservations(db, user, opId, info, created.map((c) => c.id), inp.reservations);
-    parents.forEach((p) => refreshClosed(db, p.lot.id));
-    return { op_id: opId, lots: created };
+    return { op_id: opId, lots: created, closed_lots: refreshClosedMany(db, parents.map((p) => p.lot.id)) };
   });
 }
 
@@ -414,8 +414,7 @@ export function mergeLots(
     addCost(db, id, opId, date, 'ereditato', costTotal, 'Somma dei costi conferiti dai padri');
     parents.forEach((p) => insert(db, 'genealogy', { parent_id: p.lot.id, child_id: id, qty: p.qty, op_id: opId }));
     moveReservations(db, user, opId, info, [id], inp.reservations);
-    parents.forEach((p) => refreshClosed(db, p.lot.id));
-    return { op_id: opId, lots: [{ id, code }] };
+    return { op_id: opId, lots: [{ id, code }], closed_lots: refreshClosedMany(db, parents.map((p) => p.lot.id)) };
   });
 }
 
@@ -492,8 +491,7 @@ export function transferLot(
       insert(db, 'lot_notes', { lot_id: id, text: n.text, photo: n.photo, created_at: n.created_at, user_id: n.user_id, inherited_from: lot.id });
     if (inp.notes?.trim()) insert(db, 'lot_notes', { lot_id: id, text: `Trasferimento: ${inp.notes.trim()}`, created_at: nowIso(), user_id: user.id });
     moveReservations(db, user, opId, info, [id], inp.reservations);
-    refreshClosed(db, lot.id);
-    return { op_id: opId, lots: [{ id, code }] };
+    return { op_id: opId, lots: [{ id, code }], closed_lots: refreshClosedMany(db, [lot.id]) };
   });
 }
 

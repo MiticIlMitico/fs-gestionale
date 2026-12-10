@@ -1,10 +1,10 @@
 import { useEffect, useMemo, useState, DragEvent, MouseEvent } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { ChevronDown, ChevronRight, Building2, Sun, Warehouse as Greenhouse, Search, Repeat2, Trash, Merge, Printer, ClipboardCheck, Truck, GitBranch, MoveRight, Lock, FileText, Undo2, X, Hand } from 'lucide-react';
+import { ChevronDown, ChevronRight, Building2, Sun, Warehouse as Greenhouse, Search, Repeat2, Trash, Merge, Printer, ClipboardCheck, Truck, GitBranch, MoveRight, Lock, FileText, Undo2, X, Hand, MoreHorizontal } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
-import { n, date, ORIGIN_LABEL, eur3 } from '../lib/format';
-import { useFetch, Input, Select, Checkbox, Badge, LotCode, Loading, Empty, Th, Td, Button, cx, useToast, ErrorBox, Help } from '../components/ui';
+import { n, date, ORIGIN_LABEL, eur3, lotsPlants } from '../lib/format';
+import { useFetch, Input, Select, Checkbox, Badge, LotCode, Loading, Empty, Th, Td, Button, cx, useToast, ErrorBox, Help, MenuButton } from '../components/ui';
 import { MoveModal, RepotModal, ScrapModal, MergeModal, AdjustModal, TransferModal, LabelModal, MoveItem } from '../components/LotActions';
 
 type Folder = { site?: string; location_id?: number; label: string };
@@ -57,9 +57,9 @@ function TreeNode({ node, depth, sel, onSelect, onDrop, expanded, toggle }: any)
           {open ? <ChevronDown size={14} /> : <ChevronRight size={14} />}
         </button>
         <Icon size={14} className={cx(active ? 'text-lime' : isSite ? 'text-ink-2' : node.type === 'terrazza' ? 'text-amber' : 'text-leaf')} />
-        <span className={cx('font-medium', isSite && 'font-semibold')}>{isSite ? node.code : node.code}</span>
-        <span className={cx('ml-auto num text-[11.5px]', active ? 'text-white/75' : 'text-ink-3')}>
-          {node.lots ? `${node.lots} · ${n(node.pcs)}` : '–'}
+        <span className={cx('whitespace-nowrap font-medium', isSite && 'font-semibold')}>{isSite ? node.code : node.code}</span>
+        <span className={cx('ml-auto whitespace-nowrap pl-2 num text-[11px]', active ? 'text-white/75' : 'text-ink-3')}>
+          {node.lots ? lotsPlants(node.lots, node.pcs) : 'vuota'}
         </span>
       </div>
       {open && node.children?.length > 0 && (
@@ -136,6 +136,9 @@ export default function Warehouse() {
   const pots = useMemo(() => [...new Set((rows.data ?? []).map((r) => r.pot_desc ?? 'Nessun vaso indicato'))].sort(), [rows.data]);
   const selected = list.filter((r) => checked.has(key(r)));
   const totals = list.reduce((s, r) => s + (r.pcs > 0 ? r.pcs : 0), 0);
+  // Un lotto diviso tra più settori della stessa serra conta una volta sola
+  const openLots = new Set(list.filter((r) => r.pcs > 0).map((r) => r.lot_id)).size;
+  const closedShown = new Set(list.filter((r) => r.status === 'chiuso').map((r) => r.lot_id)).size;
 
   const refresh = () => {
     rows.reload();
@@ -187,22 +190,26 @@ export default function Warehouse() {
     setModal({ type: 'move', items: movable.map((i): MoveItem => ({ lot_id: i.lot_id, code: i.code, article_code: i.article_code, from_location_id: i.location_id, pcs: i.pcs, site_code: i.site_code })), to: node.id });
   };
 
-  const one = selected.length === 1 ? selected[0] : ctx?.row;
+  // MAG-3/MAG-4: in evidenza le azioni di tutti i giorni (Sposta per prima), le altre nel menu «Altre azioni»
   const actions = [
-    { id: 'repot', label: 'Rinvasa', icon: Repeat2, perm: 'rinvasa', need: 1 },
-    { id: 'scrap', label: 'Scarta', icon: Trash, perm: 'scarta', need: 1 },
-    { id: 'merge', label: 'Unisci', icon: Merge, perm: 'rinvasa', need: 2 },
-    { id: 'transfer', label: 'Trasferisci', icon: Truck, perm: 'trasferisci', need: 1 },
-    { id: 'adjust', label: 'Rettifica inventario', icon: ClipboardCheck, perm: 'rettifiche', need: 1 },
-    { id: 'tree', label: 'Albero genealogico', icon: GitBranch, need: 1 },
-    { id: 'label', label: 'Stampa etichetta', icon: Printer, need: 1 },
+    { id: 'move', label: 'Sposta in altra serra', hint: 'Stessa sede, il lotto tiene il suo codice', icon: MoveRight, perm: 'sposta', need: 1, main: true },
+    { id: 'repot', label: 'Rinvasa', hint: 'Vaso nuovo: nasce un lotto figlio', icon: Repeat2, perm: 'rinvasa', need: 1, main: true },
+    { id: 'scrap', label: 'Scarta', hint: 'Piante morte, malate o di scarto', icon: Trash, perm: 'scarta', need: 1, main: true },
+    { id: 'label', label: 'Etichetta', hint: 'Stampa l\'etichetta del lotto', icon: Printer, need: 1, main: true },
+    { id: 'merge', label: 'Unisci', hint: 'Seleziona almeno due lotti dello stesso articolo', icon: Merge, perm: 'rinvasa', need: 2 },
+    { id: 'transfer', label: 'Trasferisci ad altra sede', hint: 'Verso l\'altra sede: nasce un lotto nuovo', icon: Truck, perm: 'trasferisci', need: 1 },
+    { id: 'adjust', label: 'Rettifica inventario', hint: 'Correggi i pezzi dopo un conteggio', icon: ClipboardCheck, perm: 'rettifiche', need: 1 },
+    { id: 'tree', label: 'Albero genealogico', hint: 'Da dove viene e cosa ne è nato', icon: GitBranch, need: 1 },
   ].filter((a) => !a.perm || can(a.perm));
+  const moveItems = (rowsSel: Row[]) => rowsSel.filter((i) => i.status === 'aperto').map((i): MoveItem => ({ lot_id: i.lot_id, code: i.code, article_code: i.article_code, from_location_id: i.location_id, pcs: i.pcs, site_code: i.site_code }));
+  const enabled = (a: (typeof actions)[number]) => (a.id === 'move' ? selected.length > 0 : a.need === 1 ? selected.length === 1 : selected.length >= 2);
   const runAction = (id: string, rowsSel: Row[]) => {
     setCtx(null);
     const r = rowsSel[0];
     if (!r) return;
     const blocked = rowsSel.some((x) => x.status !== 'aperto');
-    if (['repot', 'scrap', 'merge', 'transfer'].includes(id) && blocked) return toast('Operazione non possibile su un lotto bloccato o chiuso', 'err');
+    if (['move', 'repot', 'scrap', 'merge', 'transfer'].includes(id) && blocked) return toast('Operazione non possibile su un lotto bloccato o chiuso', 'err');
+    if (id === 'move') return setModal({ type: 'move', items: moveItems(rowsSel), to: null });
     if (id === 'tree') return nav(`/lotti/${r.lot_id}?tab=albero`);
     if (id === 'label') return setModal({ type: 'label', ids: [...new Set(rowsSel.map((x) => x.lot_id))] });
     if (id === 'merge') return setModal({ type: 'merge', ids: [...new Set(rowsSel.map((x) => x.lot_id))] });
@@ -258,9 +265,10 @@ export default function Warehouse() {
       </div>
       <Help id="magazzino">
         <ul>
-          <li><b>Per spostare</b>: trascina uno o più lotti dall'elenco su una serra o terrazza a sinistra, oppure selezionali e premi <b>Sposta</b>. Se trascini nell'altra sede diventa un <b>trasferimento</b> e nasce un lotto nuovo.</li>
-          <li><b>Per le altre azioni</b> (rinvasa, scarta, unisci, etichetta…) seleziona il lotto e usa i pulsanti, oppure fai clic destro sulla riga. Doppio clic apre la scheda del lotto.</li>
-          <li>Ogni cartella mostra <b>lotti · pezzi</b>. Un lotto diviso in più serre compare in ognuna con i suoi pezzi.</li>
+          <li><b>Per cambiare serra</b>: trascina uno o più lotti dall'elenco su una serra o terrazza a sinistra, oppure selezionali e premi <b>Sposta in altra serra</b>. Se trascini nell'altra sede diventa un <b>trasferimento ad altra sede</b> e nasce un lotto nuovo.</li>
+          <li><b>Per le altre azioni</b> (rinvasa, scarta, etichetta e, in <b>Altre azioni</b>, unisci, trasferisci, rettifica) seleziona il lotto e usa i pulsanti, oppure fai clic destro sulla riga. Doppio clic apre la scheda del lotto.</li>
+          <li>Ogni cartella mostra quanti <b>lotti</b> e quante <b>piante</b> contiene. Un lotto diviso in più serre compare in ognuna con i suoi pezzi.</li>
+          <li>Un lotto arrivato a zero (venduto o scartato tutto) si <b>chiude</b> e sparisce dalla serra, ma non si perde: attiva <b>Mostra lotti chiusi negli ultimi 30 giorni</b>, oppure cercalo in Lotti › Chiusi.</li>
         </ul>
       </Help>
       {undo && (
@@ -284,13 +292,13 @@ export default function Warehouse() {
               ))}
             </ul>
           )}
-          <div className="mt-3 flex items-start gap-2 rounded-xl bg-paper px-3 py-2 text-[11.5px] text-ink-3"><Hand size={14} className="mt-px shrink-0" /> Trascina qui i lotti per spostarli. Numeri: lotti · pezzi.</div>
+          <div className="mt-3 flex items-start gap-2 rounded-xl bg-paper px-3 py-2 text-[11.5px] text-ink-3"><Hand size={14} className="mt-px shrink-0" /> Trascina qui i lotti per spostarli in un'altra serra.</div>
         </aside>
         <section className="flex min-h-[480px] min-w-0 flex-1 flex-col overflow-hidden rounded-[22px] bg-white shadow-[var(--shadow-card)]">
           <div className="flex flex-wrap items-center gap-3 px-5 pb-3 pt-4">
             <div>
               <div className="font-mono text-[17px] font-semibold">{folderLabel}</div>
-              <div className="text-[12px] text-ink-3 num">{list.filter((r) => r.pcs > 0).length} lotti · {n(totals)} pz{folderNode?.type ? ` · ${folderNode.type}` : ''}</div>
+              <div className="text-[12px] text-ink-3 num">{lotsPlants(openLots, totals)}{closedShown ? ` · ${closedShown} chius${closedShown === 1 ? 'o' : 'i'} di recente` : ''}{folderNode?.type ? ` · ${folderNode.type}` : ''}</div>
             </div>
             <div className="ml-auto flex flex-wrap items-center gap-2">
               <Input className="w-48" placeholder="Filtra: codice, articolo…" value={filter} onChange={(e) => setFilter(e.target.value)} aria-label="Filtra elenco" />
@@ -298,21 +306,23 @@ export default function Warehouse() {
                 <option value="">Tutti i vasi</option>
                 {pots.map((p) => <option key={p} value={p}>{p}</option>)}
               </Select>
-              <Checkbox checked={showClosed} onChange={setShowClosed} label="Mostra chiusi" />
+              <Checkbox checked={showClosed} onChange={setShowClosed} label="Mostra lotti chiusi negli ultimi 30 giorni" />
             </div>
           </div>
           <div className="flex flex-wrap items-center gap-1.5 border-y border-line bg-paper/70 px-5 py-2">
             <span className={cx('mr-1 rounded-full px-2.5 py-1 text-[12px] font-semibold', selected.length ? 'bg-lime text-night' : 'text-ink-3')}>{selected.length ? `${selected.length} selezionat${selected.length === 1 ? 'o' : 'i'}` : 'Seleziona uno o più lotti'}</span>
-            {actions.map((a) => (
-              <Button key={a.id} size="sm" icon={<a.icon size={14} />} disabled={a.need === 1 ? selected.length !== 1 : selected.length < 2} onClick={() => runAction(a.id, selected)}>
+            {actions.filter((a) => a.main).map((a) => (
+              <Button key={a.id} size="sm" variant={a.id === 'move' ? 'primary' : 'secondary'} icon={<a.icon size={14} />} title={a.hint} disabled={!enabled(a)} onClick={() => runAction(a.id, selected)}>
                 {a.label}
               </Button>
             ))}
-            {can('sposta') && (
-              <Button size="sm" variant="primary" icon={<MoveRight size={14} />} disabled={!selected.length} onClick={() => setModal({ type: 'move', items: selected.filter((i) => i.status === 'aperto').map((i) => ({ lot_id: i.lot_id, code: i.code, article_code: i.article_code, from_location_id: i.location_id, pcs: i.pcs, site_code: i.site_code })), to: null })}>
-                Sposta
-              </Button>
-            )}
+            <MenuButton
+              size="sm"
+              align="left"
+              label="Altre azioni"
+              icon={<MoreHorizontal size={14} />}
+              items={actions.filter((a) => !a.main).map((a) => ({ id: a.id, label: a.label, hint: a.hint, icon: <a.icon size={14} />, disabled: !enabled(a), onSelect: () => runAction(a.id, selected) }))}
+            />
           </div>
           <div className="min-h-0 flex-1 overflow-auto scroll-thin">
             {rows.error && <div className="p-4"><ErrorBox>{rows.error}</ErrorBox></div>}
@@ -373,7 +383,7 @@ export default function Warehouse() {
                         <Td className="text-right num font-medium">{n(r.pcs)}</Td>
                         <Td className="num">{date(r.birth_date)}<div className="text-[11.5px] text-ink-3">{ORIGIN_LABEL[r.origin]}</div></Td>
                         <Td className="whitespace-nowrap text-right num">{r.days_here != null ? `${r.days_here} gg` : '–'}</Td>
-                        <Td><Badge tone={r.status}>{r.status}</Badge></Td>
+                        <Td><Badge tone={r.status}>{r.status}</Badge>{r.closed_at && <div className="whitespace-nowrap text-[11px] text-ink-3">il {date(r.closed_at)}</div>}</Td>
                         {!sel.location_id && <Td className="font-mono text-[12px]">{r.location_code}</Td>}
                         <Td className="whitespace-nowrap text-[12px] text-ink-2">{r.pot_desc ?? '–'}</Td>
                         <Td className="text-right num">{n(r.available)}{r.reserved > 0 && <div className="text-[11px] text-sky">{n(r.reserved)} prenotati</div>}</Td>
@@ -389,11 +399,11 @@ export default function Warehouse() {
       </div>
 
       {ctx && (
-        <div className="rise fixed z-50 w-60 overflow-hidden rounded-2xl bg-white py-1.5 shadow-2xl ring-1 ring-ink/5" style={{ left: Math.min(ctx.x, window.innerWidth - 240), top: Math.min(ctx.y, window.innerHeight - 340) }} onClick={(e) => e.stopPropagation()}>
+        <div className="rise fixed z-50 w-60 overflow-hidden rounded-2xl bg-white py-1.5 shadow-2xl ring-1 ring-ink/5" style={{ left: Math.min(ctx.x, window.innerWidth - 240), top: Math.min(ctx.y, window.innerHeight - 400) }} onClick={(e) => e.stopPropagation()}>
           <div className="border-b border-line px-4 pb-2 pt-1"><LotCode code={ctx.row.code} size="sm" /></div>
           <button className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] hover:bg-paper" onClick={() => nav(`/lotti/${ctx.row.lot_id}`)}><FileText size={14} /> Apri scheda</button>
-          {actions.filter((a) => a.need === 1).map((a) => (
-            <button key={a.id} className="flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] hover:bg-paper" onClick={() => runAction(a.id, [ctx.row])}>
+          {actions.filter((a) => a.need === 1).map((a, i, arr) => (
+            <button key={a.id} title={a.hint} className={cx('flex w-full items-center gap-2.5 px-4 py-2 text-left text-[13px] hover:bg-paper', a.id === 'move' && 'font-semibold text-leaf-2', a.main && !arr[i + 1]?.main && 'border-b border-line')} onClick={() => runAction(a.id, [ctx.row])}>
               <a.icon size={14} /> {a.label}
             </button>
           ))}
@@ -401,7 +411,7 @@ export default function Warehouse() {
       )}
 
       {modal?.type === 'move' && <MoveModal items={modal.items} toLocationId={modal.to} onClose={() => setModal(null)} onDone={done} />}
-      {modal?.type === 'transfer' && <TransferModal lotId={modal.lot.lot_id} fromLocationId={modal.lot.location_id} toLocationId={modal.to} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.type === 'transfer' && <TransferModal lotId={modal.lot.lot_id} fromLocationId={modal.lot.location_id} toLocationId={modal.to} onClose={() => setModal(null)} onDone={done} onSwitchToMove={can('sposta') ? () => setModal({ type: 'move', items: moveItems([modal.lot]), to: null }) : undefined} />}
       {modal?.type === 'repot' && <RepotModal lotId={modal.lot.lot_id} fromLocationId={modal.lot.location_id} onClose={() => setModal(null)} onDone={done} />}
       {modal?.type === 'scrap' && <ScrapModal lotId={modal.lot.lot_id} locationId={modal.lot.location_id} onClose={() => setModal(null)} onDone={done} />}
       {modal?.type === 'adjust' && <AdjustModal lotId={modal.lot.lot_id} locationId={modal.lot.location_id} onClose={() => setModal(null)} onDone={done} />}

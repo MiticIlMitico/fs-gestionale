@@ -4,6 +4,10 @@ const ef = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', 
 const ef3 = new Intl.NumberFormat('it-IT', { style: 'currency', currency: 'EUR', minimumFractionDigits: 2, maximumFractionDigits: 3, useGrouping: 'always' } as any);
 
 export const n = (v: number | null | undefined) => (v == null ? '–' : nf.format(v));
+/** Numero con il nome al singolare o al plurale: «1 lotto», «3 lotti», «1.200 piante» */
+export const plural = (v: number, one: string, many: string) => `${n(v)} ${v === 1 ? one : many}`;
+/** Riepilogo di una serra o di una sede: «3 lotti · 590 piante» (MAG-1) */
+export const lotsPlants = (lots: number, plants: number) => `${plural(lots, 'lotto', 'lotti')} · ${plural(plants, 'pianta', 'piante')}`;
 export const eur = (v: number | null | undefined) => (v == null ? '–' : ef.format(v));
 export const eur3 = (v: number | null | undefined) => (v == null ? '–' : ef3.format(v));
 

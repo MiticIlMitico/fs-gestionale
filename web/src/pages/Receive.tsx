@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Plus, Trash2, Split, PackagePlus } from 'lucide-react';
 import { useAuth, useDestinations } from '../lib/auth';
 import { useArticles, invalidate } from '../lib/cache';
@@ -9,6 +9,28 @@ import { PrintAfter, PotPicker, defaultPotFor } from '../components/LotActions';
 
 interface Row { article_code: string; qty: string; unit_price: string; pot: string; mode: 'single' | 'split'; allocations: { location: string; qty: string }[] }
 const emptyRow = (): Row => ({ article_code: '', qty: '', unit_price: '', pot: '', mode: 'single', allocations: [{ location: '', qty: '' }] });
+
+// RIC-1: una frase sotto ciascuna scelta
+const MODES = {
+  single: { label: 'Lotto unico', text: 'Stesse piante, un solo codice lotto, anche se le metti in più serre.' },
+  split: { label: 'Dividi in più lotti', text: 'Ogni parte riceve un suo codice lotto.' },
+} as const;
+
+/** Evidenzia per un attimo la riga appena aggiunta (RIC-1) e la porta in vista */
+function useFlash() {
+  const [key, setKey] = useState<string | null>(null);
+  const timer = useRef<ReturnType<typeof setTimeout>>(undefined);
+  useEffect(() => {
+    if (!key) return;
+    const el = document.querySelector(`[data-flash="${key}"]`);
+    const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    el?.scrollIntoView({ block: 'nearest', behavior: still ? 'auto' : 'smooth' });
+    clearTimeout(timer.current);
+    timer.current = setTimeout(() => setKey(null), 1700);
+    return () => clearTimeout(timer.current);
+  }, [key]);
+  return { flash: setKey, cls: (k: string) => (key === k ? 'flash-new' : '') };
+}
 
 export default function Receive() {
   const { meta, can } = useAuth();
@@ -24,6 +46,7 @@ export default function Receive() {
   const [created, setCreated] = useState<any[] | null>(null);
   const dests = useDestinations(site);
   const { busy, error, run } = useAction();
+  const { flash, cls } = useFlash();
 
   const lotsCount = rows.reduce((s, r) => s + (r.mode === 'split' ? r.allocations.length : 1), 0);
   useEffect(() => {
@@ -72,7 +95,7 @@ export default function Receive() {
         help={<ol>
           <li>Scrivi <b>fornitore</b>, <b>numero del DDT</b> e <b>data di arrivo</b> (il codice del lotto prende questo mese).</li>
           <li>Per ogni riga scegli l'<b>articolo</b>, i <b>pezzi arrivati</b> (anche se diversi dall'ordinato), il <b>prezzo</b> e il <b>tipo di vaso</b>.</li>
-          <li>Il programma propone <b>un lotto unico</b>, che può stare anche in più serre. Con <b>Dividi in più lotti</b> crei un lotto per serra: la somma deve tornare.</li>
+          <li><b>Lotto unico</b>: stesse piante, un solo codice lotto, anche se le metti in più serre. <b>Dividi in più lotti</b>: ogni parte riceve un suo codice lotto; la somma delle parti deve tornare.</li>
           <li>Registra e stampa le etichette.</li>
         </ol>}
       />
@@ -98,7 +121,8 @@ export default function Receive() {
           const ok = !multiAlloc || sum === Number(r.qty || 0);
           const codes = r.mode === 'split' ? r.allocations.map(() => preview[codeIdx++]) : [preview[codeIdx++]];
           return (
-            <Card key={i} title={`Riga ${i + 1}`} actions={rows.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => setRows(rows.filter((_, j) => j !== i))}>Togli riga</Button>}>
+            <div key={i} data-flash={`r${i}`} className={cx('rounded-[var(--radius-card)]', cls(`r${i}`))}>
+            <Card title={`Riga ${i + 1}`} actions={rows.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => setRows(rows.filter((_, j) => j !== i))}>Togli riga</Button>}>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-12">
                 <Field label="Articolo" className="col-span-2 md:col-span-4">
                   <Select value={r.article_code} onChange={(e) => upd(i, { article_code: e.target.value, pot: defaultPotFor(meta?.pots, e.target.value) })}>
@@ -113,18 +137,35 @@ export default function Receive() {
               {a && <div className="mt-2 text-[12px] text-ink-3">{a.description}{can('vedi_costi') && r.qty && r.unit_price ? ` · valore ${eur(Number(r.qty) * Number(r.unit_price))}` : ''}</div>}
 
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                <span className="text-[12px] font-semibold uppercase tracking-wider text-ink-3">Come caricarla</span>
-                <div className="inline-flex rounded-full bg-paper-2 p-1" role="radiogroup" aria-label="Come caricarla">
+                <span id={`mode-${i}`} className="w-full text-[12px] font-semibold uppercase tracking-wider text-ink-3">Come caricarla</span>
+                <div className="grid w-full gap-2 sm:grid-cols-2" role="radiogroup" aria-labelledby={`mode-${i}`}>
                   {(['single', 'split'] as const).map((m) => (
-                    <button key={m} type="button" role="radio" aria-checked={r.mode === m} className={cx('rounded-full px-3.5 py-1.5 text-[13px] font-medium transition', r.mode === m ? 'bg-night text-lime shadow-sm' : 'text-ink-2 hover:text-ink')} onClick={() => upd(i, { mode: m, allocations: m === 'split' && r.allocations.length < 2 ? [...r.allocations, { location: '', qty: '' }] : r.allocations })}>
-                      {m === 'single' ? 'Lotto unico' : 'Dividi in più lotti'}
+                    <button
+                      key={m}
+                      type="button"
+                      role="radio"
+                      aria-checked={r.mode === m}
+                      aria-describedby={`mode-${i}-${m}`}
+                      className={cx('flex items-start gap-2.5 rounded-2xl px-3.5 py-2.5 text-left ring-1 transition-colors', r.mode === m ? 'bg-night text-white ring-night' : 'bg-white text-ink ring-line-strong hover:bg-paper')}
+                      onClick={() => {
+                        if (r.mode === m) return;
+                        const add = m === 'split' && r.allocations.length < 2;
+                        upd(i, { mode: m, allocations: add ? [...r.allocations, { location: '', qty: '' }] : r.allocations });
+                        if (add) flash(`a${i}-${r.allocations.length}`);
+                      }}
+                    >
+                      <span className={cx('mt-0.5 flex h-4 w-4 shrink-0 items-center justify-center rounded-full ring-2', r.mode === m ? 'ring-lime' : 'ring-ink-3/50')} aria-hidden>{r.mode === m && <span className="h-2 w-2 rounded-full bg-lime" />}</span>
+                      <span>
+                        <span className="block text-[13.5px] font-semibold">{MODES[m].label}</span>
+                        <span id={`mode-${i}-${m}`} className={cx('block text-[12.5px] leading-snug', r.mode === m ? 'text-white/75' : 'text-ink-3')}>{MODES[m].text}</span>
+                      </span>
                     </button>
                   ))}
                 </div>
               </div>
               <div className="mt-3 space-y-2">
                 {r.allocations.map((al, k) => (
-                  <div key={k} className="flex flex-wrap items-end gap-2">
+                  <div key={k} data-flash={`a${i}-${k}`} className={cx('-mx-2 flex flex-wrap items-end gap-2 rounded-xl px-2 py-1', cls(`a${i}-${k}`))}>
                     <Field label={r.mode === 'split' ? `Lotto ${k + 1} · serra o terrazza` : 'Serra o terrazza'} className="min-w-[200px] flex-1">
                       <Select value={al.location} onChange={(e) => upd(i, { allocations: r.allocations.map((x, j) => (j === k ? { ...x, location: e.target.value } : x)) })}>
                         <option value="">Scegli…</option>
@@ -139,7 +180,7 @@ export default function Receive() {
                   </div>
                 ))}
                 <div className="flex flex-wrap items-center gap-3">
-                  <Button size="sm" icon={r.mode === 'split' ? <Split size={14} /> : <Plus size={14} />} onClick={() => upd(i, { allocations: [...r.allocations, { location: '', qty: '' }] })}>
+                  <Button size="sm" icon={r.mode === 'split' ? <Split size={14} /> : <Plus size={14} />} onClick={() => { upd(i, { allocations: [...r.allocations, { location: '', qty: '' }] }); flash(`a${i}-${r.allocations.length}`); }}>
                     {r.mode === 'split' ? 'Altro lotto' : 'Altra serra (stesso lotto)'}
                   </Button>
                   {r.mode === 'split' && r.qty && (
@@ -154,11 +195,19 @@ export default function Receive() {
                 </div>
               </div>
             </Card>
+            </div>
           );
         })}
       </div>
+      {preview.length > 0 && (
+        <div className="mt-3 rounded-[20px] bg-white/70 px-5 py-3.5 text-[13px] text-ink-2 ring-1 ring-white" aria-live="polite">
+          <span className="font-semibold text-ink">Alla registrazione {lotsCount === 1 ? 'nascerà 1 lotto' : `nasceranno ${lotsCount} lotti`}:</span>{' '}
+          <span className="inline-flex flex-wrap gap-x-3 gap-y-1 align-middle">{preview.slice(0, lotsCount).map((c) => <LotCode key={c} code={c} size="sm" />)}</span>
+          <span className="text-ink-3"> (anteprima)</span>
+        </div>
+      )}
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <Button icon={<Plus size={15} />} onClick={() => setRows([...rows, emptyRow()])}>Aggiungi riga del DDT</Button>
+        <Button icon={<Plus size={15} />} onClick={() => { setRows([...rows, emptyRow()]); flash(`r${rows.length}`); }}>Aggiungi riga del DDT</Button>
         <Input className="w-full sm:w-auto sm:max-w-sm sm:flex-1" placeholder="Note (facoltative)" value={notes} onChange={(e) => setNotes(e.target.value)} />
         <Button variant="primary" size="lg" className="w-full sm:ml-auto sm:w-auto" loading={busy} onClick={submit}>Registra ricevimento</Button>
       </div>
