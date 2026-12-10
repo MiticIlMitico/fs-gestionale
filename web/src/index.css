@@ -54,7 +54,9 @@ body {
 .hero-bg { background: radial-gradient(120% 140% at 70% 30%, #f4f7ef 0%, #e2e9da 45%, #cfdac6 100%); }
 @keyframes rise { from { transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .rise { animation: rise .35s cubic-bezier(.2,.7,.2,1) both; }
-@media (prefers-reduced-motion: reduce) { .rise { animation: none; } }
+@keyframes sel-pop { from { opacity: 0; transform: translateY(-4px) scale(.98); } to { opacity: 1; transform: none; } }
+.sel-pop { animation: sel-pop .14s cubic-bezier(.2,.7,.2,1); transform-origin: top; }
+@media (prefers-reduced-motion: reduce) { .rise, .sel-pop { animation: none; } }
 /* Riga appena aggiunta (RIC-1): un lampo leggero; con «riduci movimento» solo un bordo fermo per qualche istante */
 @keyframes flash-new { from { background-color: var(--color-lime-soft); box-shadow: 0 0 0 3px var(--color-lime); } to { box-shadow: 0 0 0 3px transparent; } }
 @media (prefers-reduced-motion: no-preference) { .flash-new { animation: flash-new 1.6s ease-out; } }

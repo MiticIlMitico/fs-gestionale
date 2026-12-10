@@ -1,5 +1,6 @@
-import { ReactNode, useEffect, useRef, useState, useCallback, createContext, useContext, InputHTMLAttributes, SelectHTMLAttributes, ButtonHTMLAttributes, TextareaHTMLAttributes, forwardRef } from 'react';
-import { X, Loader2, AlertTriangle, CheckCircle2, Lightbulb, ChevronDown } from 'lucide-react';
+import { ReactNode, useEffect, useRef, useState, useCallback, createContext, useContext, InputHTMLAttributes, SelectHTMLAttributes, ButtonHTMLAttributes, TextareaHTMLAttributes, forwardRef, Children, Fragment, isValidElement } from 'react';
+import { createPortal } from 'react-dom';
+import { X, Loader2, AlertTriangle, CheckCircle2, Lightbulb, ChevronDown, Check } from 'lucide-react';
 import { api } from '../lib/api';
 import { shortCode, sitePrefix } from '../lib/format';
 
@@ -92,11 +93,193 @@ const inputCls = 'h-10 w-full rounded-xl border border-line-strong bg-white px-3
 // Se il chiamante passa una larghezza (w-36, flex-1…), quella vince su w-full.
 const fieldCls = (className?: string) => (className && /(^|\s)(w-|flex-1|max-w-)/.test(className) ? inputCls.replace('w-full ', '') : inputCls);
 export const Input = forwardRef<HTMLInputElement, InputHTMLAttributes<HTMLInputElement>>(({ className, ...p }, ref) => <input ref={ref} {...p} className={cx(fieldCls(className), className)} />);
-export const Select = ({ className, children, ...p }: SelectHTMLAttributes<HTMLSelectElement>) => (
-  <select {...p} className={cx(fieldCls(className), 'pr-7', className)}>
-    {children}
-  </select>
-);
+// ------------------------------------------------------------ Menu a tendina
+
+/** Testo semplice di un nodo React (per le etichette delle opzioni e la ricerca da tastiera). */
+function nodeText(n: ReactNode): string {
+  if (n == null || typeof n === 'boolean') return '';
+  if (typeof n === 'string' || typeof n === 'number') return String(n);
+  if (Array.isArray(n)) return n.map(nodeText).join('');
+  if (isValidElement(n)) return nodeText((n.props as any).children);
+  return '';
+}
+type SelOpt = { value: string; label: string; disabled?: boolean; group?: string };
+/** Legge <option> e <optgroup> dai figli, come farebbe il <select> nativo. */
+function readOptions(children: ReactNode, group?: string, out: SelOpt[] = []): SelOpt[] {
+  Children.forEach(children, (c) => {
+    if (!isValidElement(c)) return;
+    const pr: any = c.props;
+    if (c.type === 'option') {
+      const label = nodeText(pr.children);
+      out.push({ value: pr.value != null ? String(pr.value) : label, label, disabled: !!pr.disabled, group });
+    } else if (c.type === 'optgroup') readOptions(pr.children, pr.label, out);
+    else if (c.type === Fragment) readOptions(pr.children, group, out);
+  });
+  return out;
+}
+let selSeq = 0;
+
+/**
+ * Menu a tendina con lo stile del gestionale. Stessa interfaccia del <select>:
+ * figli <option>/<optgroup>, value, onChange(e) con e.target.value.
+ * Tastiera: frecce, Home/Fine, Invio/Spazio, Esc, lettere per saltare alla voce.
+ * L'elenco si apre in un livello sopra la pagina (non viene tagliato da tabelle o finestre).
+ */
+export function Select({ className, children, value, defaultValue, onChange, disabled, id, required, title, autoFocus, ...rest }: SelectHTMLAttributes<HTMLSelectElement>) {
+  const options = readOptions(children);
+  const [inner, setInner] = useState(String(defaultValue ?? options[0]?.value ?? ''));
+  const cur = value !== undefined ? String(value ?? '') : inner;
+  const selected = options.find((o) => o.value === cur);
+  const [open, setOpen] = useState(false);
+  const [idx, setIdx] = useState(-1);
+  const [pos, setPos] = useState<{ top?: number; bottom?: number; left: number; width: number; maxH: number }>({ left: 0, width: 0, maxH: 300 });
+  const btn = useRef<HTMLButtonElement>(null);
+  const list = useRef<HTMLUListElement>(null);
+  const [uid] = useState(() => `sel-${++selSeq}`);
+  const typed = useRef({ text: '', t: 0 });
+  const enabled = options.map((o, i) => (o.disabled ? -1 : i)).filter((i) => i >= 0);
+
+  const place = useCallback(() => {
+    const r = btn.current?.getBoundingClientRect();
+    if (!r) return;
+    const vh = window.innerHeight, vw = window.innerWidth;
+    const below = vh - r.bottom - 12, above = r.top - 12;
+    const up = below < 220 && above > below;
+    const width = Math.min(Math.max(r.width, 180), vw - 16);
+    const left = Math.max(8, Math.min(r.left, vw - width - 8));
+    setPos(up ? { bottom: vh - r.top + 6, left, width, maxH: Math.min(320, above) } : { top: r.bottom + 6, left, width, maxH: Math.min(320, below) });
+  }, []);
+  const openList = (at?: number) => {
+    if (disabled) return;
+    place();
+    const si = options.findIndex((o) => o.value === cur);
+    setIdx(at ?? (si >= 0 ? si : enabled[0] ?? -1));
+    setOpen(true);
+  };
+  const close = (focus = true) => { setOpen(false); if (focus) btn.current?.focus(); };
+  const pick = (i: number) => {
+    const o = options[i];
+    if (!o || o.disabled) return;
+    if (value === undefined) setInner(o.value);
+    if (o.value !== cur) onChange?.({ target: { value: o.value, name: rest.name }, currentTarget: { value: o.value, name: rest.name } } as any);
+    close();
+  };
+  const step = (from: number, dir: 1 | -1) => {
+    const k = enabled.indexOf(from);
+    if (k < 0) return dir > 0 ? enabled[0] : enabled[enabled.length - 1];
+    return enabled[Math.max(0, Math.min(enabled.length - 1, k + dir))];
+  };
+
+  useEffect(() => {
+    if (!open) return;
+    const out = (e: MouseEvent) => { const t = e.target as Node; if (!btn.current?.contains(t) && !list.current?.contains(t)) close(false); };
+    const re = () => place();
+    document.addEventListener('mousedown', out);
+    window.addEventListener('resize', re);
+    window.addEventListener('scroll', re, true);
+    return () => { document.removeEventListener('mousedown', out); window.removeEventListener('resize', re); window.removeEventListener('scroll', re, true); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [open, place]);
+  useEffect(() => { if (open && idx >= 0) list.current?.querySelector(`[data-i="${idx}"]`)?.scrollIntoView({ block: 'nearest' }); }, [open, idx]);
+
+  const onKey = (e: React.KeyboardEvent) => {
+    if (disabled) return;
+    const k = e.key;
+    if (!open) {
+      if (k === 'ArrowDown' || k === 'ArrowUp' || k === 'Enter' || k === ' ') { e.preventDefault(); openList(); }
+      return;
+    }
+    if (k === 'Escape') { e.preventDefault(); e.stopPropagation(); e.nativeEvent.stopImmediatePropagation(); close(); }
+    else if (k === 'ArrowDown') { e.preventDefault(); setIdx((i) => step(i, 1)); }
+    else if (k === 'ArrowUp') { e.preventDefault(); setIdx((i) => step(i, -1)); }
+    else if (k === 'Home') { e.preventDefault(); setIdx(enabled[0]); }
+    else if (k === 'End') { e.preventDefault(); setIdx(enabled[enabled.length - 1]); }
+    else if (k === 'Enter' || k === ' ') { e.preventDefault(); pick(idx); }
+    else if (k === 'Tab') close(false);
+    else if (k.length === 1 && /\S/.test(k)) {
+      const now = Date.now();
+      typed.current = { text: (now - typed.current.t < 700 ? typed.current.text : '') + k.toLowerCase(), t: now };
+      const hit = enabled.find((i) => options[i].label.toLowerCase().startsWith(typed.current.text));
+      if (hit != null) setIdx(hit);
+    }
+  };
+
+  // Voce vuota tipo «Scegli…» in grigio; «Tutte le sedi» (anch'essa vuota) resta una scelta normale
+  const isPlaceholder = !selected || (selected.value === '' && /scegli|seleziona|non indicat|^\W*$/i.test(selected.label));
+  let lastGroup: string | undefined;
+  return (
+    <>
+      <button
+        ref={btn}
+        type="button"
+        id={id}
+        title={title}
+        autoFocus={autoFocus}
+        disabled={disabled}
+        role="combobox"
+        aria-haspopup="listbox"
+        aria-expanded={open}
+        aria-controls={open ? uid : undefined}
+        aria-activedescendant={open && idx >= 0 ? `${uid}-${idx}` : undefined}
+        aria-required={required || undefined}
+        aria-label={rest['aria-label']}
+        aria-labelledby={rest['aria-labelledby']}
+        aria-describedby={rest['aria-describedby']}
+        aria-invalid={rest['aria-invalid']}
+        onClick={(e) => { e.preventDefault(); open ? close() : openList(); }}
+        onKeyDown={onKey}
+        className={cx(fieldCls(className), 'flex cursor-pointer items-center gap-2 pr-2.5 text-left hover:border-ink-3/50 disabled:cursor-not-allowed', open && 'border-leaf ring-4 ring-lime/35', className)}
+      >
+        <span className={cx('min-w-0 flex-1 truncate', isPlaceholder && 'text-ink-3')}>{selected?.label || ' '}</span>
+        <ChevronDown size={15} aria-hidden className={cx('shrink-0 text-ink-3 transition-transform duration-150', open && 'rotate-180 text-ink')} />
+      </button>
+      {open && createPortal(
+        <ul
+          ref={list}
+          id={uid}
+          role="listbox"
+          aria-label={rest['aria-label']}
+          onMouseDown={(e) => e.preventDefault()}
+          style={{ top: pos.top, bottom: pos.bottom, left: pos.left, minWidth: pos.width, maxWidth: Math.max(pos.width, Math.min(440, window.innerWidth - pos.left - 8)), maxHeight: pos.maxH }}
+          className="sel-pop fixed z-[80] overflow-y-auto rounded-2xl bg-white p-1.5 shadow-[0_12px_40px_-12px_rgb(25_29_26/0.35)] ring-1 ring-ink/8 scroll-thin"
+        >
+          {options.map((o, i) => {
+            const head = o.group && o.group !== lastGroup ? o.group : null;
+            lastGroup = o.group;
+            const sel = o.value === cur && !(o.value === '' && isPlaceholder);
+            return (
+              <Fragment key={`${o.group ?? ''}|${o.value}|${i}`}>
+                {head && <li role="presentation" className="px-3 pb-1 pt-2.5 text-[11px] font-semibold uppercase tracking-[0.06em] text-ink-3 first:pt-1">{head}</li>}
+                <li
+                  id={`${uid}-${i}`}
+                  data-i={i}
+                  role="option"
+                  aria-selected={sel}
+                  aria-disabled={o.disabled || undefined}
+                  onMouseEnter={() => !o.disabled && setIdx(i)}
+                  onClick={() => pick(i)}
+                  className={cx(
+                    'flex cursor-pointer items-center gap-2 rounded-xl px-3 py-2 text-[13.5px] leading-snug',
+                    o.group && 'pl-4',
+                    i === idx && !o.disabled && 'bg-paper-2',
+                    sel ? 'font-semibold text-ink' : 'text-ink-2',
+                    o.disabled && 'cursor-not-allowed opacity-45',
+                    o.value === '' && !sel && 'text-ink-3',
+                  )}
+                >
+                  <span className="min-w-0 flex-1">{o.label || ' '}</span>
+                  {sel && <Check size={15} aria-hidden className="shrink-0 text-leaf" />}
+                </li>
+              </Fragment>
+            );
+          })}
+          {!options.length && <li className="px-3 py-2 text-[13px] text-ink-3">Nessuna voce</li>}
+        </ul>,
+        document.body,
+      )}
+    </>
+  );
+}
 export const Textarea = ({ className, ...p }: TextareaHTMLAttributes<HTMLTextAreaElement>) => <textarea {...p} className={cx(fieldCls(className), 'h-auto min-h-[72px] py-2', className)} />;
 
 /**
