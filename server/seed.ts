@@ -1,5 +1,6 @@
 // Dati iniziali (sedi, aree, magazzini, amministratore) + dati dimostrativi.
 // I dati demo passano dalle stesse funzioni dell'applicazione, quindi rispettano tutte le regole.
+// R27: ogni lotto demo ha il vaso del suo articolo e ogni articolo ha un vaso compatibile (verificato in tests/pots.test.ts).
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';

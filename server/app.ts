@@ -80,6 +80,7 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.get('/lots', wrap((req) => q.listLots(db, req.user, req.query as any)));
   r.get('/lots/folder', wrap((req) => q.lotsInFolder(db, req.user, { site: req.query.site as string, location_id: Number(req.query.location_id) || undefined, showClosed: req.query.closed === '1' })));
   r.get('/lots/search', wrap((req) => q.searchLots(db, String(req.query.q ?? ''))));
+  r.get('/lots/pot-check', wrap((req) => q.incoherentPotLots(db, req.user))); // solo amministratore (R27)
   r.get('/lots/code-preview', wrap((req) => q.codePreview(db, req.query as any)));
   r.get('/lots/by-code/:code', wrap((req) => {
     const l = one(db, 'SELECT id FROM lots WHERE code = ?', String(req.params.code).toUpperCase());
@@ -113,6 +114,7 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.get('/ops', wrap((req) => q.operationsLog(db, req.user, req.query as any)));
   r.post('/lots/:id/block', wrap((req) => ops.blockLot(db, req.user, id(req), req.body.reason)));
   r.post('/lots/:id/unblock', wrap((req) => ops.unblockLot(db, req.user, id(req), req.body.reason)));
+  r.post('/lots/:id/pot', wrap((req) => ops.correctLotPot(db, req.user, id(req), req.body))); // solo amministratore (R27)
   r.post('/lots/:id/notes', wrap((req) => ops.addNote(db, req.user, id(req), req.body.text, req.body.photo)));
   r.post('/lots/:id/reservations', wrap((req) => ({ id: ops.addReservation(db, req.user, id(req), req.body) })));
   r.patch('/reservations/:id', wrap((req) => ops.setReservationStatus(db, req.user, id(req), req.body.status)));

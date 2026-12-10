@@ -3,7 +3,9 @@ import { Link } from 'react-router-dom';
 import { Lock, ArrowRight, ArrowUpRight, PackagePlus, Sprout, FolderTree, Repeat2, Receipt, ClipboardCheck, Boxes, Bookmark, Euro, Activity, Warehouse as GreenhouseIcon, Sun, TrendingUp, TrendingDown, History } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { n, eur, date, OP_LABEL, REASON_LABEL, monthLabel } from '../lib/format';
-import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx } from '../components/ui';
+import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx, Button, useAction, useToast } from '../components/ui';
+import { PotPicker, defaultPotFor } from '../components/LotActions';
+import { api } from '../lib/api';
 
 // Palette validata (dataviz): carichi, vendite, scarti
 const SERIES = [
@@ -280,6 +282,55 @@ function AreasMap({ areas, sites }: { areas: any[]; sites: any[] }) {
   );
 }
 
+/** Lotti aperti con un vaso diverso da quello del codice articolo (R27): solo amministratore */
+function PotCheck() {
+  const { data, error, loading, reload } = useFetch<any[]>('/lots/pot-check');
+  if (loading && !data) return <Card title="Lotti con vaso incoerente"><Loading /></Card>;
+  const rows = data ?? [];
+  return (
+    <Card
+      title={rows.length ? `Lotti con vaso incoerente · ${n(rows.length)} ${rows.length === 1 ? 'lotto' : 'lotti'}` : 'Lotti con vaso incoerente'}
+      sub="Il vaso registrato deve essere quello del codice articolo (V14 = vaso ø14, C20 = ciotola ø20). La correzione cambia solo il dato del lotto: giacenza e costi restano come sono. Visibile solo all'amministratore."
+      pad={!rows.length}
+    >
+      <ErrorBox>{error}</ErrorBox>
+      {rows.length ? (
+        <ul className="divide-y divide-line px-5 pb-3">
+          {rows.map((l) => <PotFixRow key={l.id} lot={l} onDone={reload} />)}
+        </ul>
+      ) : !error ? <div className="text-[13.5px] text-leaf-2">Tutti i lotti aperti hanno il vaso giusto.</div> : null}
+    </Card>
+  );
+}
+
+function PotFixRow({ lot, onDone }: { lot: any; onDone: () => void }) {
+  const { meta } = useAuth();
+  const toast = useToast();
+  const [pot, setPot] = useState(() => defaultPotFor(meta?.pots, lot.article_code));
+  const { busy, error, run } = useAction();
+  const fix = () =>
+    run(async () => {
+      if (!pot) throw new Error('Scegli il vaso giusto');
+      await api(`/lots/${lot.id}/pot`, { body: { pot_material_id: Number(pot) } });
+      toast(`Vaso del lotto ${lot.code} corretto`);
+      onDone();
+    });
+  return (
+    <li className="grid items-end gap-3 py-3 md:grid-cols-[minmax(0,1fr)_minmax(0,320px)_auto]">
+      <div className="min-w-0">
+        <Link to={`/lotti/${lot.id}`} className="hover:underline"><LotCode code={lot.code} size="sm" /></Link>
+        <div className="text-[13px] text-ink-2">{lot.article_code} · {lot.article_desc} · <span className="num">{n(lot.stock)} pz</span></div>
+        <div className="text-[12.5px] text-rust">{lot.problem} (oggi: {lot.pot_desc}).</div>
+      </div>
+      <PotPicker label="Vaso giusto" articleCode={lot.article_code} value={pot} onChange={setPot} allowEmpty={false} />
+      <div className="flex flex-col gap-1">
+        <Button variant="primary" loading={busy} disabled={!pot} onClick={fix}>Correggi vaso</Button>
+        {error && <span className="text-[12px] text-rust" role="alert">{error}</span>}
+      </div>
+    </li>
+  );
+}
+
 export default function Dashboard() {
   const { user, can } = useAuth();
   const { data, error, loading } = useFetch<any>('/dashboard');
@@ -430,6 +481,12 @@ export default function Dashboard() {
           ) : <Empty>Nessun lotto bloccato</Empty>}
         </Card>
       </div>
+
+      {user?.is_admin && (
+        <div className="mt-5">
+          <PotCheck />
+        </div>
+      )}
 
       <SectionTitle title="Ultime operazioni" sub="Chi ha fatto cosa, in ordine di data."
         actions={<Link to="/movimenti" className="flex items-center gap-1.5 rounded-full bg-white px-3.5 py-2 text-[12.5px] font-semibold text-ink-2 shadow-[var(--shadow-card)] hover:text-ink"><History size={14} /> Storico completo</Link>} />

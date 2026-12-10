@@ -130,7 +130,7 @@ Un lotto appartiene a **un solo articolo per tutta la sua vita**. Quando le pian
 | Costo accumulato e costo unitario | **Calcolati** (§5.4) |
 | Stato | Aperto, chiuso (giacenza 0), bloccato (non vendibile né spostabile; lo blocca e sblocca l'amministratore con un motivo, §4.5) |
 | Note e foto | Libere, con data |
-| Tipo vaso | Il vaso realmente usato, dal magazzino materiali (es. vaso ø14 grigio o rosso). Uso interno: il cliente non lo sceglie. Si indica al ricevimento e a ogni rinvaso, si filtra nel magazzino digitale e determina il costo del vaso (§5.5). Un lotto ha un solo tipo di vaso: se in un rinvaso si usano vasi grigi e rossi, nascono due figli (-A grigio, -B rosso). |
+| Tipo vaso | Il vaso realmente usato, dal magazzino materiali (es. vaso ø14 grigio o rosso), sempre con tipo e diametro del codice articolo (R27): si sceglie solo colore o materiale. Uso interno: il cliente non lo sceglie. Si indica al ricevimento e a ogni rinvaso, si filtra nel magazzino digitale e determina il costo del vaso (§5.5). Un lotto ha un solo tipo di vaso: se in un rinvaso si usano vasi grigi e rossi, nascono due figli (-A grigio, -B rosso). |
 
 ### 4.2 Genealogia
 
@@ -494,6 +494,7 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 - **R17.** Vendita: per ogni riga del documento di vendita l'utente sceglie lotto e posizione (anche più lotti); all'emissione il magazzino registra uno scarico per ciascuno. L'annullamento del documento genera gli storni.
 - **R18.** Disponibile = giacenza − prenotazioni attive. Nel rinvaso totale le prenotazioni attive passano al figlio; nel parziale chi fa il rinvaso sceglie, per ogni prenotazione, padre o figlio.
 - **R19.** Ogni dato del lotto corretto a mano (es. nel trasferimento tra sedi) salva valore precedente, data e utente.
+- **R27.** Il vaso o la ciotola di un lotto devono sempre coincidere con il codice articolo: `V14-…` = vaso ø14 (magazzino vasi), `C20-…` = ciotola ø20 (magazzino ciotole), `V05V5-…` = vaso ø5,5. Il vaso cambia solo con un rinvaso, che cambia anche l'articolo. Ricevimento, talea, rinvaso, unione e trasferimento rifiutano un vaso incompatibile; il vaso resta facoltativo e, se non è indicato ma esiste un solo vaso compatibile, il software usa quello. I lotti registrati prima della regola con un vaso incoerente si correggono dall'elenco dei lotti incoerenti (solo amministratore): è un dato anagrafico del lotto, non un movimento, e la correzione resta nello storico come in R19.
 
 **Costi**
 
@@ -527,6 +528,7 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 | T13 | Esempio A (§6): carico 1000 a 1,20 €, vendita 350, quota indiretti 325 €, rinvaso 650 con 20 scarti, vasi 0,50 € | Padre chiuso; figlio 630 pz, costo 1.420 €, unitario 2,25 € | R20–R22 |
 | T14 | Costi indiretti IT-001 nel trimestre: 9.000 €. Lotto X 1.000 pz per 90 giorni, lotto Y 500 pz per 45 giorni | X 7.200 €, Y 1.800 € | R24 |
 | T15 | Inventario: attesi 650 in S3, contati 640 | Rettifica −10 con causale "inventario" | R16 |
+| T16 | Ricevimento di 1000 `V24-OLEEUR` con vaso ø19 | Rifiutato: «Il vaso scelto è ø19 ma l'articolo V24-OLEEUR richiede un vaso ø24». Con vaso ø24 accettato | R27 |
 
 ### 8.6 Ordine di sviluppo consigliato
 

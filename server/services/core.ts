@@ -2,6 +2,7 @@ import { DB, all, one, run, insert } from '../db.js';
 import { rootLotCode, yymmOf, childLotCode, naturalCompare } from '../domain/codes.js';
 import { User, fail, AppError } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
+import { potMismatch, articleContainer, POT_WAREHOUSE } from '../domain/pots.js';
 
 export const nowIso = () => new Date().toISOString();
 export function today(): string {
@@ -213,14 +214,7 @@ export function createLot(
   const art = one(db, 'SELECT * FROM articles WHERE code = ?', f.article_code);
   if (!art) fail(`Articolo ${f.article_code} inesistente`);
   if (art.status !== 'attivo') fail(`L'articolo ${f.article_code} è fuori produzione`);
-  if (f.pot_material_id) {
-    const m = one(
-      db,
-      'SELECT m.*, w.is_pot FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?',
-      f.pot_material_id,
-    );
-    if (!m || !m.is_pot) fail('Il tipo vaso deve essere un materiale dei magazzini vasi o ciotole');
-  }
+  if (f.pot_material_id) checkPot(db, f.article_code, f.pot_material_id);
   const root = f.code.replace(/^IT-\d{3}-/, '').split('-').slice(0, 2).join('-');
   return insert(db, 'lots', {
     ...f,
@@ -232,6 +226,54 @@ export function createLot(
     created_by: user.id,
     created_at: nowIso(),
   });
+}
+
+// ---------------- Vaso del lotto (R27) ----------------
+
+/** Il vaso indicato deve essere un vaso o una ciotola con tipo e diametro dell'articolo (R27) */
+export function checkPot(db: DB, articleCode: string, potId: number, prefix = '') {
+  const m = one(
+    db,
+    'SELECT m.*, w.is_pot FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?',
+    Number(potId),
+  );
+  if (!m || !m.is_pot) fail(`${prefix}il tipo vaso deve essere un materiale dei magazzini vasi o ciotole`.replace(/^./, (c) => c.toUpperCase()));
+  const why = potMismatch(articleCode, m);
+  if (why) fail(prefix ? `${prefix}${why[0].toLowerCase()}${why.slice(1)} (R27)` : `${why} (R27)`);
+  return m;
+}
+
+/** Vasi o ciotole non archiviati compatibili con l'articolo (R27) */
+export function compatiblePots(db: DB, articleCode: string): any[] {
+  const { container, diameter } = articleContainer(articleCode);
+  return all(
+    db,
+    'SELECT * FROM materials WHERE warehouse_code = ? AND archived = 0 AND ABS(diameter - ?) < 1e-9 ORDER BY color, description, id',
+    POT_WAREHOUSE[container],
+    diameter,
+  );
+}
+
+/**
+ * Vaso da registrare sul lotto: quello indicato, se compatibile; se manca e c'è un solo vaso
+ * compatibile, quello (F1.2). Il vaso resta facoltativo.
+ */
+export function resolvePot(db: DB, articleCode: string, potId: any, prefix = ''): number | null {
+  if (potId != null && potId !== '' && Number(potId)) {
+    checkPot(db, articleCode, Number(potId), prefix);
+    return Number(potId);
+  }
+  if (!one(db, 'SELECT 1 FROM articles WHERE code = ?', articleCode)) return null; // l'errore lo dà createLot
+  const c = compatiblePots(db, articleCode);
+  return c.length === 1 ? Number(c[0].id) : null;
+}
+
+/** Motivo per cui il vaso registrato sul lotto non coincide con l'articolo (R27), o null */
+export function lotPotProblem(db: DB, lot: { article_code: string; pot_material_id?: number | null }): string | null {
+  if (!lot.pot_material_id) return null;
+  const m = one(db, 'SELECT warehouse_code, diameter FROM materials WHERE id = ?', lot.pot_material_id);
+  if (!m) return 'Il vaso registrato non esiste più';
+  return potMismatch(lot.article_code, m, 'registrat');
 }
 
 export const sortByCode = <T extends { code: string }>(rows: T[]) => rows.sort((a, b) => naturalCompare(a.code, b.code));

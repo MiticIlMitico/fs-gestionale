@@ -1,4 +1,4 @@
-// Casi di prova §8.5 (T1–T15) e regole R1–R26 di docs/specifiche-magazzino.md
+// Casi di prova §8.5 (T1–T16) e regole R1–R27 di docs/specifiche-magazzino.md
 import { describe, it, expect, beforeEach } from 'vitest';
 import { openDb, DB, one, insert } from '../db.js';
 import { seedBase } from '../seed.js';
@@ -221,5 +221,18 @@ describe('Costi (R20–R24)', () => {
     const t = ops.newCuttingLot(db, admin, { article_code: 'V09-FICBEN', qty: 500, date: '2026-03-10', site_code: 'IT-001', location_id: loc('IT-001', 'S4') }).lots[0];
     expect(t.code).toBe('IT-001-2603-001');
     expect(costOf(db, t.id)).toBe(0);
+  });
+});
+
+describe('Vaso (R27)', () => {
+  it('T16 – lotto V24 con vaso ø19 rifiutato, con vaso ø24 accettato (R27)', () => {
+    saveVariety(db, admin, { code: 'OLEEUR', botanical_name: 'Olea europaea', name_it: 'Olivo', family: 'Mediterranee' }, true);
+    saveArticle(db, admin, { variety_code: 'OLEEUR', container: 'V', diameter: 24 });
+    const v19 = saveMaterial(db, admin, { warehouse_code: 'vasi', description: 'Vaso ø19 grigio', diameter: 19, color: 'grigio' }) as number;
+    expect(() => receive('2026-07-01', 1000, 0, 'V24-OLEEUR', 'S3', 'IT-001', v19)).toThrow("Il vaso scelto è ø19 ma l'articolo V24-OLEEUR richiede un vaso ø24");
+    expect(one(db, 'SELECT COUNT(*) c FROM lots').c).toBe(0);
+    const v24 = saveMaterial(db, admin, { warehouse_code: 'vasi', description: 'Vaso ø24 grigio', diameter: 24, color: 'grigio' }) as number;
+    const l = receive('2026-07-01', 1000, 0, 'V24-OLEEUR', 'S3', 'IT-001', v24);
+    expect(one(db, 'SELECT pot_material_id FROM lots WHERE id = ?', l.id).pot_material_id).toBe(v24);
   });
 });

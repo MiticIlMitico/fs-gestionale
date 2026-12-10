@@ -5,7 +5,7 @@ import { useArticles, invalidate } from '../lib/cache';
 import { api } from '../lib/api';
 import { today } from '../lib/format';
 import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, Textarea } from '../components/ui';
-import { PrintAfter } from '../components/LotActions';
+import { PrintAfter, PotPicker, defaultPotFor } from '../components/LotActions';
 
 export default function Cutting() {
   const { meta } = useAuth();
@@ -42,11 +42,7 @@ export default function Cutting() {
       <Card>
         <div className="grid grid-cols-2 gap-4">
           <Field label="Articolo di partenza" hint="Da scegliere ogni volta: il vaso di radicazione può cambiare" className="col-span-2">
-            <Select value={f.article_code} onChange={(e) => {
-              const a = articles?.find((x) => x.code === e.target.value);
-              const p = meta?.pots.find((x) => x.diameter === a?.diameter);
-              setF({ ...f, article_code: e.target.value, pot: p ? String(p.id) : f.pot });
-            }}>
+            <Select value={f.article_code} onChange={(e) => setF({ ...f, article_code: e.target.value, pot: defaultPotFor(meta?.pots, e.target.value) })}>
               <option value="">Scegli…</option>
               {articles?.filter((a) => a.status === 'attivo').map((a) => <option key={a.code} value={a.code}>{a.code} · {a.description}</option>)}
             </Select>
@@ -64,12 +60,7 @@ export default function Cutting() {
               {dests.map((d) => <option key={d.id} value={d.id}>{d.code} · {d.type}</option>)}
             </Select>
           </Field>
-          <Field label="Tipo vaso" className="col-span-2">
-            <Select value={f.pot} onChange={(e) => setF({ ...f, pot: e.target.value })}>
-              <option value="">— non indicato —</option>
-              {meta?.pots.map((p) => <option key={p.id} value={p.id}>{p.description}</option>)}
-            </Select>
-          </Field>
+          <PotPicker className="col-span-2" articleCode={f.article_code} value={f.pot} onChange={(v) => setF((x) => ({ ...x, pot: v }))} />
           <Field label="Note" className="col-span-2"><Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} /></Field>
         </div>
         <div className="mt-4 flex items-center justify-between gap-3 border-t border-line pt-4">

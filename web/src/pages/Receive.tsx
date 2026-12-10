@@ -5,7 +5,7 @@ import { useArticles, invalidate } from '../lib/cache';
 import { api } from '../lib/api';
 import { n, today, eur } from '../lib/format';
 import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, InfoBox, cx } from '../components/ui';
-import { PrintAfter } from '../components/LotActions';
+import { PrintAfter, PotPicker, defaultPotFor } from '../components/LotActions';
 
 interface Row { article_code: string; qty: string; unit_price: string; pot: string; mode: 'single' | 'split'; allocations: { location: string; qty: string }[] }
 const emptyRow = (): Row => ({ article_code: '', qty: '', unit_price: '', pot: '', mode: 'single', allocations: [{ location: '', qty: '' }] });
@@ -101,23 +101,14 @@ export default function Receive() {
             <Card key={i} title={`Riga ${i + 1}`} actions={rows.length > 1 && <Button size="sm" variant="ghost" icon={<Trash2 size={14} />} onClick={() => setRows(rows.filter((_, j) => j !== i))}>Togli riga</Button>}>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-12">
                 <Field label="Articolo" className="col-span-2 md:col-span-4">
-                  <Select value={r.article_code} onChange={(e) => {
-                    const ar = art(e.target.value);
-                    const pot = meta?.pots.find((p) => p.diameter === ar?.diameter && p.warehouse_code === (ar?.container === 'C' ? 'ciotole' : 'vasi'));
-                    upd(i, { article_code: e.target.value, pot: pot ? String(pot.id) : r.pot });
-                  }}>
+                  <Select value={r.article_code} onChange={(e) => upd(i, { article_code: e.target.value, pot: defaultPotFor(meta?.pots, e.target.value) })}>
                     <option value="">Scegli l'articolo…</option>
                     {articles?.filter((x) => x.status === 'attivo').map((x) => <option key={x.code} value={x.code}>{x.code} · {x.description}</option>)}
                   </Select>
                 </Field>
                 <Field label="Q.tà arrivata" className="md:col-span-2"><Input type="number" min={1} value={r.qty} onChange={(e) => upd(i, { qty: e.target.value })} /></Field>
                 <Field label="Prezzo €/pz" className="md:col-span-2"><Input type="number" step="0.001" min={0} value={r.unit_price} onChange={(e) => upd(i, { unit_price: e.target.value })} /></Field>
-                <Field label="Tipo vaso" className="col-span-2 md:col-span-4">
-                  <Select value={r.pot} onChange={(e) => upd(i, { pot: e.target.value })}>
-                    <option value="">— non indicato —</option>
-                    {meta?.pots.map((p) => <option key={p.id} value={p.id}>{p.description}</option>)}
-                  </Select>
-                </Field>
+                <PotPicker className="col-span-2 md:col-span-4" articleCode={r.article_code} value={r.pot} onChange={(v) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, pot: v } : x)))} />
               </div>
               {a && <div className="mt-2 text-[12px] text-ink-3">{a.description}{can('vedi_costi') && r.qty && r.unit_price ? ` · valore ${eur(Number(r.qty) * Number(r.unit_price))}` : ''}</div>}
 

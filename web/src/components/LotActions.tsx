@@ -29,18 +29,115 @@ const Reasons = ({ value, onChange }: { value: string; onChange: (v: string) => 
   </Select>
 );
 
-function PotSelect({ value, onChange, diameter, allowEmpty = true }: { value: any; onChange: (v: string) => void; diameter?: number; allowEmpty?: boolean }) {
-  const { meta } = useAuth();
-  const pots = (meta?.pots ?? []).slice().sort((a, b) => Number(b.diameter === diameter) - Number(a.diameter === diameter) || a.diameter - b.diameter);
+// ------------------------------------------------------------ Vaso del lotto (R27)
+
+type Pot = NonNullable<ReturnType<typeof useAuth>['meta']>['pots'][number];
+
+/** Contenitore e diametro dal codice articolo: V14-… = vaso ø14, V05V5-… = vaso ø5,5, C20-… = ciotola ø20 */
+export function articlePot(code?: string | null): { container: 'V' | 'C'; diameter: number; warehouse: string; noun: string } | null {
+  const m = /^([VC])(\d{2})(?:V(\d))?-/.exec(code ?? '');
+  if (!m) return null;
+  const container = m[1] as 'V' | 'C';
+  return { container, diameter: Number(m[2]) + (m[3] ? Number(m[3]) / 10 : 0), warehouse: container === 'C' ? 'ciotole' : 'vasi', noun: container === 'C' ? 'ciotola' : 'vaso' };
+}
+const dia = (d: number) => String(d).replace('.', ',');
+/** Vasi o ciotole con lo stesso tipo e diametro dell'articolo */
+export function compatiblePots(pots: Pot[] | undefined, articleCode?: string | null): Pot[] {
+  const a = articlePot(articleCode);
+  if (!a) return [];
+  return (pots ?? []).filter((p) => p.warehouse_code === a.warehouse && Math.abs(Number(p.diameter) - a.diameter) < 1e-9);
+}
+/** Vaso proposto quando cambia l'articolo: uno compatibile, mai il precedente */
+export function defaultPotFor(pots: Pot[] | undefined, articleCode?: string | null): string {
+  const c = compatiblePots(pots, articleCode);
+  return c.length ? String(c[0].id) : '';
+}
+/** «ø24 · grigio · Vaso ø24 grigio» */
+export const potLabel = (p: { diameter: number; color?: string | null; description: string }) =>
+  [`ø${dia(p.diameter)}`, p.color, p.description].filter(Boolean).join(' · ');
+
+/**
+ * Scelta del vaso: solo vasi compatibili con l'articolo (si distinguono per colore o materiale).
+ * Se non ce n'è nessuno, permette di crearlo al volo e lo seleziona.
+ */
+export function PotPicker({ articleCode, value, onChange, label = 'Tipo vaso', className, allowEmpty = true }: { articleCode?: string | null; value: string; onChange: (v: string) => void; label?: string; className?: string; allowEmpty?: boolean }) {
+  const { meta, can, refreshMeta } = useAuth();
+  const a = articlePot(articleCode);
+  const list = compatiblePots(meta?.pots, articleCode);
+  const current = value ? meta?.pots.find((p) => String(p.id) === String(value)) : null;
+  const wrong = !!value && !list.some((p) => String(p.id) === String(value));
+  const [creating, setCreating] = useState(false);
+  if (!a)
+    return (
+      <Field label={label} className={className}>
+        <Select disabled value=""><option value="">Scegli prima l'articolo</option></Select>
+      </Field>
+    );
+  const need = `${a.noun} ø${dia(a.diameter)}`;
+  if (!list.length || creating)
+    return (
+      <div className={cx('flex min-w-0 flex-col gap-1', className)}>
+        <span className="text-[12.5px] font-semibold text-ink-2">{label}</span>
+        {creating ? (
+          <NewPotForm article={a} onCancel={() => setCreating(false)} onCreated={async (id) => { await refreshMeta(); onChange(String(id)); setCreating(false); }} />
+        ) : (
+          <div className="flex flex-wrap items-center gap-2 rounded-xl bg-amber-soft px-3 py-2 text-[13px] text-amber" role="status">
+            <span>Nessun{a.container === 'C' ? 'a' : ''} {need} in magazzino.</span>
+            {can('materiali') ? (
+              <Button size="sm" icon={<Plus size={14} />} onClick={() => setCreating(true)}>Crea {need}</Button>
+            ) : (
+              <span className="text-ink-2">Chiedi a chi gestisce i materiali di crearlo.</span>
+            )}
+          </div>
+        )}
+      </div>
+    );
   return (
-    <Select value={value ?? ''} onChange={(e) => onChange(e.target.value)}>
-      {allowEmpty && <option value="">— nessuno —</option>}
-      {pots.map((p) => (
-        <option key={p.id} value={p.id}>
-          {p.description}
-        </option>
-      ))}
-    </Select>
+    <Field label={label} className={className} error={wrong ? `${current ? `«${current.description}»` : 'Il vaso indicato'} non va bene: l'articolo ${articleCode} richiede ${a.container === 'C' ? 'una' : 'un'} ${need}` : null}>
+      <Select value={value ?? ''} onChange={(e) => onChange(e.target.value)} aria-invalid={wrong || undefined}>
+        {allowEmpty && <option value="">— non indicato —</option>}
+        {wrong && current && <option value={current.id}>⚠ {potLabel(current)} (non adatto)</option>}
+        {list.map((p) => (
+          <option key={p.id} value={p.id}>{potLabel(p)}</option>
+        ))}
+      </Select>
+    </Field>
+  );
+}
+
+/** Mini-modulo «Crea vaso ø24»: diametro e tipo già fissati dall'articolo, si sceglie colore o nome */
+function NewPotForm({ article, onCancel, onCreated }: { article: NonNullable<ReturnType<typeof articlePot>>; onCancel: () => void; onCreated: (id: number) => void }) {
+  const [color, setColor] = useState('');
+  const [name, setName] = useState('');
+  const [nameTouched, setNameTouched] = useState(false);
+  const { busy, error, run } = useAction();
+  const base = `${article.container === 'C' ? 'Ciotola' : 'Vaso'} ø${dia(article.diameter)}`;
+  const description = nameTouched ? name : `${base}${color.trim() ? ` ${color.trim()}` : ''}`;
+  const save = () =>
+    run(async () => {
+      if (!description.trim()) throw new Error('Scrivi il nome del vaso');
+      const r = await api<{ id: number }>('/materials', { body: { warehouse_code: article.warehouse, description: description.trim(), diameter: article.diameter, color: color.trim() || null, unit: 'pz' } });
+      onCreated(r.id);
+    });
+  return (
+    <div className="space-y-2 rounded-2xl bg-paper-2 p-3 ring-1 ring-line">
+      <div className="text-[12.5px] text-ink-2">
+        Nuov{article.container === 'C' ? 'a ciotola' : 'o vaso'} nel magazzino <b>{article.container === 'C' ? 'Ciotole' : 'Vasi'}</b> · diametro <b>ø{dia(article.diameter)} cm</b>
+      </div>
+      <div className="grid grid-cols-1 gap-2">
+        <Field label="Colore o materiale" hint="es. grigio, rosso, terracotta">
+          <Input value={color} autoFocus onChange={(e) => setColor(e.target.value)} />
+        </Field>
+        <Field label="Nome" error={error}>
+          <Input value={description} onChange={(e) => { setNameTouched(true); setName(e.target.value); }} />
+        </Field>
+      </div>
+      <div className="flex flex-wrap justify-end gap-2">
+        <Button size="sm" variant="ghost" onClick={onCancel}>Annulla</Button>
+        <Button size="sm" variant="primary" loading={busy} onClick={save}>Crea e usa</Button>
+      </div>
+      <div className="text-[12px] text-ink-3">La giacenza parte da zero: registra l'acquisto in Materiali quando arriva.</div>
+    </div>
   );
 }
 
@@ -247,16 +344,11 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
     const here = fromLocationId ? lot.positions.find((p: any) => p.location_id === fromLocationId)?.qty : lot.stock;
     setTaken(String(here ?? lot.stock));
     const next = lot.article?.next_article ?? lot.article_code;
-    const dia = articles.find((a) => a.code === next)?.diameter;
-    const pot = defaultPot(dia);
+    const pot = defaultPotFor(meta?.pots, next);
     setChildren([{ article_code: next, qty: String(here ?? lot.stock), pot, pots: '', location: String(fromLocationId ?? lot.positions[0]?.location_id ?? '') }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lot, articles]);
   const { meta } = useAuth();
-  function defaultPot(dia?: number) {
-    const p = meta?.pots.find((x) => x.diameter === dia && x.warehouse_code === 'vasi');
-    return p ? String(p.id) : '';
-  }
 
   const multi = extraParents.length > 0;
   const takenTotal = Number(taken || 0) + extraParents.reduce((s, p) => s + Number(p.qty || 0), 0);
@@ -385,7 +477,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
                     )}
                   </div>
                   <Field label="Articolo di destinazione" className="col-span-2 sm:col-span-4">
-                    <Select value={c.article_code} onChange={(e) => setChildren(children.map((x, j) => (j === i ? { ...x, article_code: e.target.value, pot: defaultPot(articles.find((a) => a.code === e.target.value)?.diameter) } : x)))}>
+                    <Select value={c.article_code} onChange={(e) => setChildren(children.map((x, j) => (j === i ? { ...x, article_code: e.target.value, pot: defaultPotFor(meta?.pots, e.target.value) } : x)))}>
                       {sameVariety.map((a) => (
                         <option key={a.code} value={a.code}>
                           {a.code}{a.code === lot.article?.next_article ? ' (proposto)' : ''}
@@ -396,9 +488,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
                   <Field label="Pezzi rinvasati" className="col-span-1 sm:col-span-2">
                     <Input type="number" min={1} value={c.qty} onChange={(e) => { setChildTouched(true); setChildren(children.map((x, j) => (j === i ? { ...x, qty: e.target.value } : x))); }} />
                   </Field>
-                  <Field label="Tipo vaso usato" className="col-span-2 sm:col-span-3">
-                    <PotSelect value={c.pot} diameter={articles.find((a) => a.code === c.article_code)?.diameter} onChange={(v) => setChildren(children.map((x, j) => (j === i ? { ...x, pot: v } : x)))} />
-                  </Field>
+                  <PotPicker label="Tipo vaso usato" className="col-span-2 sm:col-span-3" articleCode={c.article_code} value={c.pot} onChange={(v) => setChildren((cs) => cs.map((x, j) => (j === i ? { ...x, pot: v } : x)))} />
                   <Field label="Vasi usati" className="col-span-1 row-start-3 col-start-2 sm:col-span-3 sm:row-auto sm:col-auto" hint="Proposto: 1 per pianta">
                     <Input type="number" min={0} placeholder={c.qty} value={c.pots} onChange={(e) => setChildren(children.map((x, j) => (j === i ? { ...x, pots: e.target.value } : x)))} />
                   </Field>
@@ -413,7 +503,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
                 className="mt-2"
                 size="sm"
                 icon={<Plus size={14} />}
-                onClick={() => setChildren([...children, { ...children[0], qty: '', pots: '', pot: '' }])}
+                onClick={() => setChildren([...children, { ...children[0], qty: '', pots: '', pot: defaultPotFor(meta?.pots, children[0].article_code) }])}
               >
                 Altro figlio con vaso diverso<span className="hidden sm:inline">&nbsp;(es. -A grigio, -B rosso)</span>
               </Button>
@@ -562,13 +652,11 @@ export function TransferModal({ lotId, fromLocationId, toLocationId, onClose, on
             <legend className="px-1 text-[12px] font-semibold uppercase tracking-wider text-ink-3">Dati del lotto (correggibili)</legend>
             <div className="grid grid-cols-2 gap-3">
               <Field label="Articolo">
-                <Select value={article} onChange={(e) => setArticle(e.target.value)}>
+                <Select value={article} onChange={(e) => { setArticle(e.target.value); setPot(e.target.value === lot.article_code && lot.pot_material_id ? String(lot.pot_material_id) : defaultPotFor(meta?.pots, e.target.value)); }}>
                   {sameVariety.map((a) => <option key={a.code} value={a.code}>{a.code} · {a.description}</option>)}
                 </Select>
               </Field>
-              <Field label="Tipo vaso">
-                <PotSelect value={pot} onChange={setPot} />
-              </Field>
+              <PotPicker articleCode={article} value={pot} onChange={setPot} />
               {can('vedi_costi') && (
                 <Field
                   label="Costo unitario ereditato (€)"

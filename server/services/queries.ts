@@ -1,10 +1,11 @@
 // Letture: elenchi, scheda lotto, albero genealogico, ricerca, cruscotto
 import { DB, all, one } from '../db.js';
-import { User, can, fail } from '../domain/permissions.js';
+import { User, can, fail, requireAdmin } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
 import { shortLotCode, naturalCompare } from '../domain/codes.js';
 import {
   getLot, stockOf, costOf, reservedOf, lotStatus, stockByLocation, getLocation, locationCode, previewRootCode, nextChildCode,
+  lotPotProblem, compatiblePots,
 } from './core.js';
 
 const daysBetween = (a: string, b: string) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 86400000));
@@ -350,4 +351,21 @@ export function codePreview(db: DB, inp: { kind: string; site?: string; date?: s
   const parent = getLot(db, Number(inp.parent_id));
   const n = Math.max(1, Math.min(Number(inp.count) || 1, 10));
   return Array.from({ length: n }, (_, i) => nextChildCode(db, parent, inp.site || parent.site_code, i));
+}
+
+/** Lotti aperti con il vaso registrato diverso da quello del codice articolo (R27, F1.4). Solo amministratore. */
+export function incoherentPotLots(db: DB, user: User) {
+  requireAdmin(user);
+  const rows = all(
+    db,
+    `${LOT_SELECT} WHERE l.closed = 0 AND l.cancelled = 0 AND l.pot_material_id IS NOT NULL ORDER BY l.code`,
+  );
+  return rows
+    .map((l) => ({ l, problem: lotPotProblem(db, l) }))
+    .filter((x) => x.problem)
+    .map(({ l, problem }) => ({
+      id: l.id, code: l.code, article_code: l.article_code, article_desc: l.article_desc, site_code: l.site_code,
+      pot_material_id: l.pot_material_id, pot_desc: l.pot_desc, stock: stockOf(db, l.id), problem,
+      compatible: compatiblePots(db, l.article_code).map((m) => ({ id: m.id, description: m.description, diameter: m.diameter, color: m.color, warehouse_code: m.warehouse_code })),
+    }));
 }

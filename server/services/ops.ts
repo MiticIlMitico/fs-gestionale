@@ -5,7 +5,7 @@ import { costOut, allocate, round2 } from '../domain/costs.js';
 import {
   getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosed, nextRootCode, nextChildCode,
   ensureDestination, takeFrom, createOp, addMove, addCost, logChange, createLot, checkDate, posInt, nowIso,
-  lastPrice, getLocation, locationCode,
+  lastPrice, getLocation, locationCode, resolvePot, checkPot, lotPotProblem,
 } from './core.js';
 
 export const SCRAP_REASONS = ['moria', 'malattia', 'qualita'] as const;
@@ -50,13 +50,15 @@ export function receivePurchase(
       allocs.forEach((a) => ensureDestination(db, a.location_id, inp.site_code));
       const price = row.unit_price ? Number(row.unit_price) : 0;
       if (price < 0) fail('Prezzo non valido');
+      // R27: il vaso deve coincidere con l'articolo; se manca e c'è un solo vaso compatibile si usa quello
+      const potId = resolvePot(db, row.article_code, row.pot_material_id, inp.rows.length > 1 ? `Riga ${i + 1}: ` : '');
       const groups = row.mode === 'split' ? allocs.map((a) => [a]) : [allocs];
       for (const g of groups) {
         const gQty = g.reduce((s, a) => s + Number(a.qty), 0);
         const code = nextRootCode(db, inp.site_code, date);
         const id = createLot(db, user, {
           code, article_code: row.article_code, site_code: inp.site_code, origin: 'acquisto', birth_date: date,
-          pot_material_id: row.pot_material_id, supplier: inp.supplier, purchase_doc: inp.document, initial_qty: gQty, op_id: opId,
+          pot_material_id: potId, supplier: inp.supplier, purchase_doc: inp.document, initial_qty: gQty, op_id: opId,
         });
         for (const a of g) addMove(db, user, opId, { lot_id: id, location_id: Number(a.location_id), qty: Number(a.qty), kind: 'carico', causale: 'acquisto', date });
         addCost(db, id, opId, date, 'acquisto', gQty * price, `${gQty} pz × ${price.toFixed(2)} €`);
@@ -78,15 +80,36 @@ export function newCuttingLot(
   const qty = posInt(inp.qty, 'Quantità messa a radicare');
   ensureDestination(db, inp.location_id, inp.site_code);
   return tx(db, () => {
+    const potId = resolvePot(db, inp.article_code, inp.pot_material_id); // R27
     const opId = createOp(db, user, { type: 'carico_talea', date, notes: inp.notes });
     const code = nextRootCode(db, inp.site_code, date);
     const id = createLot(db, user, {
       code, article_code: inp.article_code, site_code: inp.site_code, origin: 'talea', birth_date: date,
-      pot_material_id: inp.pot_material_id, initial_qty: qty, op_id: opId,
+      pot_material_id: potId, initial_qty: qty, op_id: opId,
     });
     addMove(db, user, opId, { lot_id: id, location_id: Number(inp.location_id), qty, kind: 'carico', causale: 'talea', date });
     if (inp.notes?.trim()) insert(db, 'lot_notes', { lot_id: id, text: inp.notes.trim(), created_at: nowIso(), user_id: user.id });
     return { op_id: opId, lots: [{ id, code }] };
+  });
+}
+
+const INCOHERENT_POT = (code: string) =>
+  `Il vaso registrato sul lotto ${code} non coincide con l'articolo (R27): l'amministratore può correggerlo dalla Home, in «Lotti con vaso incoerente»`;
+
+/**
+ * Correzione del vaso registrato su un lotto (F1.4): dato anagrafico, non un movimento.
+ * Solo l'amministratore; resta nello storico con valore precedente, data e utente (R19).
+ */
+export function correctLotPot(db: DB, user: User, lotId: number, inp: { pot_material_id: number; note?: string }) {
+  requireAdmin(user);
+  return tx(db, () => {
+    const lot = getLot(db, lotId);
+    if (!inp.pot_material_id) fail('Scegli il vaso giusto');
+    checkPot(db, lot.article_code, Number(inp.pot_material_id));
+    if (Number(lot.pot_material_id) === Number(inp.pot_material_id)) return { changed: false };
+    run(db, 'UPDATE lots SET pot_material_id = ? WHERE id = ?', Number(inp.pot_material_id), lot.id);
+    logChange(db, user, 'lots', lot.code, 'tipo_vaso', lot.pot_material_id, Number(inp.pot_material_id), inp.note?.trim() || 'Correzione del vaso incoerente con l\'articolo (R27)');
+    return { changed: true };
   });
 }
 
@@ -305,7 +328,9 @@ export function repot(
       if (varietyOf(db, c.article_code) !== variety) fail(`L'articolo ${c.article_code} non è della varietà ${variety}`);
       ensureDestination(db, c.location_id, site);
       const pots = c.pots_used == null || (c.pots_used as any) === '' ? qty : posInt(c.pots_used, 'Vasi usati', true);
-      return { ...c, qty, pots };
+      // R27: il vaso del figlio coincide con l'articolo di destinazione
+      const pot_material_id = resolvePot(db, c.article_code, c.pot_material_id, inp.children.length > 1 ? `Figlio ${i + 1}: ` : '');
+      return { ...c, qty, pots, pot_material_id };
     });
     const taken = parents.reduce((s, p) => s + p.qty, 0);
     const placed = children.reduce((s, c) => s + c.qty, 0);
@@ -375,6 +400,7 @@ export function mergeLots(
     if (parents.some((p) => (p.lot.pot_material_id ?? null) !== (first.pot_material_id ?? null)))
       fail('I lotti hanno tipi di vaso diversi: usa il rinvaso con più padri (R6, R7)');
     if (parents.some((p) => p.lot.site_code !== first.site_code)) fail('I lotti devono essere nella stessa sede');
+    if (lotPotProblem(db, first)) fail(INCOHERENT_POT(first.code));
     ensureDestination(db, inp.location_id, first.site_code);
     const qty = parents.reduce((s, p) => s + p.qty, 0);
     const opId = createOp(db, user, { type: 'unione', date, operator: inp.operator, notes: inp.notes });
@@ -426,7 +452,12 @@ export function transferLot(
     const corr = inp.corrections ?? {};
     const article = corr.article_code || lot.article_code;
     if (varietyOf(db, article) !== varietyOf(db, lot.article_code)) fail('L\'articolo corretto deve essere della stessa varietà');
-    const pot = corr.pot_material_id === undefined ? lot.pot_material_id : corr.pot_material_id || null;
+    let pot = corr.pot_material_id === undefined ? lot.pot_material_id : corr.pot_material_id || null;
+    if (corr.pot_material_id === undefined && lotPotProblem(db, { article_code: article, pot_material_id: pot })) {
+      // Articolo corretto senza indicare il vaso: si propone quello compatibile (R27)
+      if (article !== lot.article_code) pot = resolvePot(db, article, null);
+      else fail(INCOHERENT_POT(lot.code) + ', oppure indica il vaso giusto tra le correzioni');
+    }
 
     const opId = createOp(db, user, { type: 'trasferimento', date, operator: inp.operator, notes: inp.notes });
     const { costTotal, info } = drawParents(
