@@ -11,6 +11,7 @@ import * as q from './services/queries.js';
 import * as sales from './services/sales.js';
 import * as mat from './services/materials.js';
 import * as ind from './services/indirect.js';
+import * as phyto from './services/phyto.js';
 import { SCRAP_REASONS } from './services/ops.js';
 
 type Req = Request & { user: User; token: string };
@@ -137,6 +138,22 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.post('/materials/:id/adjust', wrap((req) => mat.adjustMaterial(db, req.user, id(req), req.body)));
   r.post('/material-purchases', wrap((req) => ({ id: mat.addPurchase(db, req.user, req.body) })));
   r.post('/material-purchases/:id/distribute', wrap((req) => mat.distributePurchase(db, req.user, id(req), req.body)));
+
+  // ---- Fitosanitario (Fase 4 §6.1): ogni servizio verifica il permesso «fitosanitario»
+  r.get('/phyto/lots', wrap((req) => phyto.treatableLots(db, req.user)));
+  r.get('/phyto/products', wrap((req) => phyto.listProducts(db, req.user)));
+  r.get('/phyto/recipes', wrap((req) => phyto.listRecipes(db, req.user)));
+  r.post('/phyto/recipes', wrap((req) => ({ id: phyto.saveRecipe(db, req.user, req.body) })));
+  r.put('/phyto/recipes/:id', wrap((req) => ({ id: phyto.saveRecipe(db, req.user, { ...req.body, id: id(req) }) })));
+  r.get('/phyto/treatments', wrap((req) => phyto.listTreatments(db, req.user, req.query as any)));
+  r.post('/phyto/treatments', wrap((req) => phyto.registerTreatment(db, req.user, req.body)));
+  r.post('/phyto/treatments/:id/reverse', wrap((req) => phyto.reverseTreatment(db, req.user, id(req), req.body.reason)));
+  r.get('/phyto/plans', wrap((req) => phyto.listPlans(db, req.user, req.query as any)));
+  r.post('/phyto/plans', wrap((req) => ({ id: phyto.savePlan(db, req.user, req.body) })));
+  r.post('/phyto/plans/:id/cancel', wrap((req) => phyto.cancelPlan(db, req.user, id(req))));
+  r.get('/phyto/plans/:id/prefill', wrap((req) => phyto.planPrefill(db, req.user, id(req))));
+  // Scheda lotto: sola lettura per chi vede il lotto
+  r.get('/lots/:id/treatments', wrap((req) => phyto.lotTreatments(db, id(req))));
 
   // ---- Costi (§5.4)
   r.get('/costs/overview', wrap((req) => (requirePerm(req.user, 'vedi_costi'), ind.costsOverview(db, Number(req.query.year) || undefined))));

@@ -45,7 +45,7 @@ export const causale = (c: string) => (c.startsWith('storno_') ? `Storno · ${CA
 export const OP_LABEL: Record<string, string> = {
   carico_acquisto: 'Ricevimento acquisto', carico_talea: 'Nuovo lotto da talea', spostamento: 'Spostamento', scarto: 'Scarto', campione: 'Campione/omaggio',
   rettifica: 'Rettifica inventario', rinvaso: 'Rinvaso', unione: 'Unione', trasferimento: 'Trasferimento tra sedi', vendita: 'Vendita',
-  storno: 'Storno', costi_indiretti: 'Ripartizione costi indiretti',
+  storno: 'Storno', costi_indiretti: 'Ripartizione costi indiretti', trattamento: 'Trattamento fitosanitario',
 };
 export const KIND_LABEL: Record<string, string> = { carico: 'Carico', scarico: 'Scarico', trasformazione: 'Trasformazione', spostamento: 'Spostamento' };
 export const COST_KIND: Record<string, string> = {

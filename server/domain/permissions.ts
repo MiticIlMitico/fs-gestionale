@@ -13,6 +13,7 @@ export const PERMISSIONS = {
   costi_indiretti: 'Inserire e ripartire i costi indiretti',
   vedi_costi: 'Vedere i costi',
   materiali: 'Gestire i magazzini materiali',
+  fitosanitario: 'Registrare i trattamenti fitosanitari e gestirne i prodotti',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -29,6 +30,7 @@ export const PERMISSION_GROUPS: { area: string; text: string; perms: { key: Perm
       { key: 'scarta', hint: 'Piante morte, malate o di scarsa qualità' },
       { key: 'trasferisci', hint: 'Portare piante nell\'altra sede' },
       { key: 'rettifiche', hint: 'Conteggi d\'inventario e annullo di operazioni sbagliate' },
+      { key: 'fitosanitario', hint: 'Reparto Fitosanitario: trattamenti, prodotti, ricette e programmazione' },
     ],
   },
   {

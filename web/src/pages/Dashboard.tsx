@@ -7,6 +7,7 @@ import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx, Button, us
 import { PotPicker, defaultPotFor } from '../components/LotActions';
 import { api } from '../lib/api';
 import { WelcomeCard } from '../components/Welcome';
+import { PhytoDueCard } from './Phyto';
 
 // Palette validata (dataviz): carichi, vendite, scarti
 const SERIES = [
@@ -436,6 +437,7 @@ export default function Dashboard() {
       </Card>
 
       <SectionTitle title="Da tenere d'occhio" sub="Lotti da rinvasare, consegne in arrivo e lotti fermi." />
+      {d.phyto_due && d.phyto_due.length > 0 && <div className="mb-5"><PhytoDueCard plans={d.phyto_due} /></div>}
       <div className="grid gap-5 xl:grid-cols-3">
         <Card title="Da rinvasare" sub="Lotti con più di 150 giorni e un vaso successivo previsto" pad={false}>
           {d.repot.length ? (

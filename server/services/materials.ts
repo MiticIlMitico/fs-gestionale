@@ -7,6 +7,17 @@ import { warehouseConfig, normalizeMaterialFields } from '../domain/materialFiel
 
 const parseAttrs = (m: any) => ({ ...m, attrs: JSON.parse(m.attrs || '{}') });
 
+/**
+ * FITO-1 (Fase 4): il magazzino dei prodotti fitosanitari vive nella sezione Fitosanitario.
+ * Lì si gestisce con il permesso «fitosanitario» e ha giacenza vera per sede (scarico automatico a ogni trattamento).
+ */
+export const isPhytoWarehouse = (w: { section?: string | null } | null | undefined) => w?.section === 'fitosanitario';
+const permFor = (w: { section?: string | null }) => (isPhytoWarehouse(w) ? 'fitosanitario' : 'materiali');
+/** Giacenza contata per sede: magazzini a pezzo e prodotti fitosanitari */
+export const tracksStock = (w: { mode: string; section?: string | null }) => w.mode === 'pezzo' || isPhytoWarehouse(w);
+const warehouseOfMaterial = (db: DB, materialId: number) =>
+  one(db, 'SELECT w.* FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', materialId);
+
 export const DEFAULT_WAREHOUSES = [
   { code: 'vasi', name: 'Vasi', mode: 'pezzo', sort: 1, is_pot: 1 },
   { code: 'ciotole', name: 'Ciotole', mode: 'pezzo', sort: 2, is_pot: 1 },
@@ -14,7 +25,7 @@ export const DEFAULT_WAREHOUSES = [
   { code: 'etichette', name: 'Etichette', mode: 'pezzo', sort: 4, is_pot: 0 },
   { code: 'terriccio', name: 'Terriccio', mode: 'registro', sort: 5, is_pot: 0 },
   { code: 'concimi', name: 'Concimi', mode: 'registro', sort: 6, is_pot: 0 },
-  { code: 'fitosanitari', name: 'Prodotti fitosanitari', mode: 'registro', sort: 7, is_pot: 0 },
+  { code: 'fitosanitari', name: 'Prodotti fitosanitari', mode: 'registro', sort: 7, is_pot: 0, section: 'fitosanitario' },
   { code: 'altro', name: 'Altro', mode: 'registro', sort: 8, is_pot: 0 },
 ];
 
@@ -46,8 +57,8 @@ export function createWarehouse(db: DB, user: User, inp: { code: string; name: s
 export function listMaterials(db: DB, warehouse?: string) {
   const sites = all(db, 'SELECT code FROM sites WHERE archived = 0 ORDER BY code');
   const rows = warehouse
-    ? all(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.warehouse_code = ? ORDER BY m.archived, m.diameter, m.description', warehouse)
-    : all(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code ORDER BY w.sort, m.diameter, m.description');
+    ? all(db, 'SELECT m.*, w.mode, w.is_pot, w.section, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.warehouse_code = ? ORDER BY m.archived, m.diameter, m.description', warehouse)
+    : all(db, 'SELECT m.*, w.mode, w.is_pot, w.section, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code ORDER BY w.sort, m.diameter, m.description');
   return rows.map(parseAttrs).map((m) => ({
     ...m,
     last_price: round2(lastPrice(db, m.id) * 1000) / 1000,
@@ -67,9 +78,10 @@ function undistributed(db: DB, materialId: number): number {
 }
 
 export function saveMaterial(db: DB, user: User, inp: any) {
-  requirePerm(user, 'materiali');
   const w = one(db, 'SELECT * FROM material_warehouses WHERE code = ?', inp.warehouse_code);
+  if (!w) requirePerm(user, 'materiali');
   if (!w) fail('Magazzino inesistente');
+  requirePerm(user, permFor(w));
   if (!inp.description?.trim()) fail('Nome del materiale obbligatorio');
   // MAT-1: i campi dipendono dal magazzino (configurazione unica in domain/materialFields)
   const cfg = warehouseConfig(w);
@@ -109,9 +121,9 @@ export function addPurchase(
   user: User,
   inp: { date: string; supplier?: string; material_id: number; qty?: number; unit?: string; pallets?: number; pcs_per_pallet?: number; unit_price?: number; total?: number; document?: string; site_code?: string | null },
 ) {
-  requirePerm(user, 'materiali');
+  const m = one(db, 'SELECT m.*, w.mode, w.section FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', inp.material_id);
+  requirePerm(user, m ? permFor(m) : 'materiali');
   const date = checkDate(inp.date);
-  const m = one(db, 'SELECT m.*, w.mode FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', inp.material_id);
   if (!m) fail('Materiale non trovato');
   let qty = Number(inp.qty);
   const pallets = inp.pallets ? Number(inp.pallets) : null;
@@ -126,12 +138,13 @@ export function addPurchase(
   if (total < 0 || unitPrice < 0) fail('Prezzo non valido');
   const site = inp.site_code || null;
   if (site && !one(db, 'SELECT 1 FROM sites WHERE code = ?', site)) fail('Sede inesistente');
+  if (!site && isPhytoWarehouse(m)) fail('Indica la sede in cui arriva il prodotto: la giacenza si conta per sede');
   return tx(db, () => {
     const id = insert(db, 'material_purchases', {
       date, supplier: inp.supplier?.trim() || null, material_id: m.id, qty, unit: m.unit /* D4: sempre l'unità del materiale */, pallets, pcs_per_pallet: ppp,
       unit_price: unitPrice, total, document: inp.document?.trim() || null, site_code: site, created_by: user.id, created_at: nowIso(),
     });
-    if (m.mode === 'pezzo' && site)
+    if (tracksStock(m) && site)
       insert(db, 'material_movements', { material_id: m.id, site_code: site, qty, causale: 'acquisto', purchase_id: id, date, user_id: user.id });
     return id;
   });
@@ -139,7 +152,8 @@ export function addPurchase(
 
 /** "Distribuisci alle sedi": bancali di un acquisto assegnati a IT-001 / IT-002 */
 export function distributePurchase(db: DB, user: User, purchaseId: number, inp: { date?: string; allocations: { site_code: string; pallets?: number; qty?: number }[] }) {
-  requirePerm(user, 'materiali');
+  const p0 = one(db, 'SELECT material_id FROM material_purchases WHERE id = ?', purchaseId);
+  requirePerm(user, p0 ? permFor(warehouseOfMaterial(db, p0.material_id) ?? {}) : 'materiali');
   return tx(db, () => {
     const p = one(db, 'SELECT * FROM material_purchases WHERE id = ?', purchaseId);
     if (!p) fail('Acquisto non trovato', 404);
@@ -165,11 +179,15 @@ export function distributePurchase(db: DB, user: User, purchaseId: number, inp: 
 }
 
 export function adjustMaterial(db: DB, user: User, materialId: number, inp: { site_code: string; counted: number; date?: string; notes?: string }) {
-  requirePerm(user, 'materiali');
+  const w = warehouseOfMaterial(db, materialId);
+  requirePerm(user, w ? permFor(w) : 'materiali');
+  if (!w) fail('Materiale non trovato', 404);
+  if (!tracksStock(w)) fail('Questo materiale è solo a registro: non ha una giacenza da correggere');
+  if (!one(db, 'SELECT 1 FROM sites WHERE code = ?', inp.site_code)) fail('Sede inesistente');
   const counted = Number(inp.counted);
   if (!Number.isFinite(counted) || counted < 0) fail('Quantità contata non valida');
   const current = materialStock(db, materialId, inp.site_code);
-  const diff = counted - current;
+  const diff = round2(counted - current);
   if (diff === 0) return { diff };
   insert(db, 'material_movements', {
     material_id: materialId, site_code: inp.site_code, qty: diff, causale: 'rettifica', date: inp.date ? checkDate(inp.date) : new Date().toISOString().slice(0, 10),
@@ -180,7 +198,7 @@ export function adjustMaterial(db: DB, user: User, materialId: number, inp: { si
 
 /** Scheda materiale: storico acquisti, frequenza di riacquisto, spesa per mese e anno, andamento prezzo */
 export function materialDetail(db: DB, id: number) {
-  const m = one(db, 'SELECT m.*, w.mode, w.is_pot, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', id);
+  const m = one(db, 'SELECT m.*, w.mode, w.is_pot, w.section, w.name warehouse_name FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', id);
   if (!m) fail('Materiale non trovato', 404);
   const purchases = all(db, 'SELECT * FROM material_purchases WHERE material_id = ? ORDER BY date DESC, id DESC', id).map((p) => ({
     ...p,

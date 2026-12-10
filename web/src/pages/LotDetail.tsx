@@ -7,8 +7,9 @@ import { n, date, dateTime, eur, eur3, ORIGIN_LABEL, causale, KIND_LABEL, REASON
 import { useFetch, PageHeader, Card, Badge, LotCode, Loading, ErrorBox, Th, Td, Button, Tabs, Input, Textarea, Field, Modal, useAction, useToast, Empty, cx, InfoBox, MenuButton, MenuItem } from '../components/ui';
 import { RepotModal, ScrapModal, TransferModal, AdjustModal, BlockModal, LabelModal, MergeModal, MoveModal } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
+import { LotTreatments } from './Phyto';
 
-type Tab = 'dati' | 'movimenti' | 'albero' | 'note' | 'prenotazioni' | 'previsioni' | 'costi' | 'storico';
+type Tab = 'dati' | 'movimenti' | 'albero' | 'note' | 'trattamenti' | 'prenotazioni' | 'previsioni' | 'costi' | 'storico';
 
 export function ReverseModal({ op, onClose, onDone }: { op: { id: number; type: string; date: string }; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = useState('');
@@ -81,7 +82,8 @@ export default function LotDetail() {
   const { can, user } = useAuth();
   const toast = useToast();
   const { data: lot, loading, error, reload } = useFetch<any>(`/lots/${id}`);
-  const [modal, setModal] = useState<any>(null);
+  // «Dividi prima il lotto» (Fitosanitario, D2): /lotti/:id?azione=dividi apre il rinvaso nello stesso articolo
+  const [modal, setModal] = useState<any>(() => (params.get('azione') === 'dividi' ? { t: 'split' } : null));
   const [note, setNote] = useState('');
   const [res, setRes] = useState({ customer: '', qty: '', delivery_date: '' });
   const [fc, setFc] = useState({ qty: '', period_from: '', period_to: '', customer_market: '' });
@@ -159,6 +161,7 @@ export default function LotDetail() {
           { id: 'movimenti', label: 'Movimenti', count: lot.movements.length },
           { id: 'albero', label: 'Albero genealogico' },
           { id: 'note', label: 'Note', count: lot.notes.length },
+          { id: 'trattamenti', label: 'Trattamenti' },
           { id: 'prenotazioni', label: 'Prenotazioni', count: lot.reservations.filter((r: any) => r.status === 'attiva').length },
           { id: 'previsioni', label: 'Previsioni di vendita', count: lot.forecasts.length },
           ...(can('vedi_costi') ? [{ id: 'costi' as Tab, label: 'Costi' }] : []),
@@ -259,6 +262,8 @@ export default function LotDetail() {
         )}
 
         {tab === 'albero' && <Card><GenealogyTree lotId={lot.id} /></Card>}
+
+        {tab === 'trattamenti' && <LotTreatments lotId={lot.id} />}
 
         {tab === 'note' && (
           <div className="grid gap-4 lg:grid-cols-3">
@@ -430,6 +435,9 @@ export default function LotDetail() {
       </div>
 
       {modal?.t === 'repot' && <RepotModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} />}
+      {modal?.t === 'split' && (can('rinvasa') && open
+        ? <RepotModal split lotId={lot.id} onClose={() => setModal(null)} onDone={done} />
+        : <Modal title="Dividi il lotto" onClose={() => setModal(null)} footer={<Button onClick={() => setModal(null)}>Chiudi</Button>}><p className="text-[13.5px] text-ink-2">{open ? 'Per dividere un lotto serve il permesso di rinvasare: chiedi al capo serra o all\'amministratore.' : 'Il lotto non è aperto: non si può dividere.'}</p></Modal>)}
       {modal?.t === 'merge' && <MergeModal lotIds={[lot.id]} onClose={() => setModal(null)} onDone={done} />}
       {modal?.t === 'scrap' && <ScrapModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} />}
       {modal?.t === 'transfer' && <TransferModal lotId={lot.id} onClose={() => setModal(null)} onDone={done} onSwitchToMove={can('sposta') ? () => setModal({ t: 'move' }) : undefined} />}

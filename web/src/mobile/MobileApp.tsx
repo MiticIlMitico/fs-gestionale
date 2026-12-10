@@ -1,6 +1,6 @@
 import { useEffect, useState, ReactNode } from 'react';
 import { Routes, Route, Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Monitor, Sun, Home, Archive } from 'lucide-react';
+import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Monitor, Sun, Home, Archive, SprayCan } from 'lucide-react';
 import { useAuth, useDestinations } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, date, ORIGIN_LABEL, REASON_LABEL, today, lotsPlants } from '../lib/format';
@@ -9,6 +9,7 @@ import { RepotModal, useNotifyClosed } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
 import Cutting from '../pages/Cutting';
 import Receive from '../pages/Receive';
+import { RegisterTreatment } from '../pages/Phyto';
 
 function Screen({ title, back = '/m', children }: { title: ReactNode; back?: string | null; children: ReactNode }) {
   return (
@@ -30,6 +31,7 @@ const ACTIONS = [
   { to: '/m/talea', label: 'Nuove talee', hint: 'Messa a radicare', icon: Sprout, perm: 'carico', tone: 'bg-leaf-soft text-leaf-2' },
   { to: '/m/ricevimento', label: 'Arrivo merce', hint: 'DDT del fornitore', icon: PackagePlus, perm: 'carico', tone: 'bg-amber-soft text-amber' },
   { to: '/m/inventario', label: 'Inventario', hint: 'Pezzi contati', icon: ClipboardCheck, perm: 'rettifiche', tone: 'bg-paper-2 text-ink' },
+  { to: '/m/trattamento', label: 'Trattamento', hint: 'Fitosanitario sui lotti', icon: SprayCan, perm: 'fitosanitario', tone: 'bg-leaf-soft text-leaf-2' },
 ];
 
 function HomeScreen() {
@@ -351,6 +353,7 @@ function CountScreen() {
 }
 
 export default function MobileApp() {
+  const { can } = useAuth();
   return (
     <div className="min-h-full bg-paper">
       <Routes>
@@ -363,6 +366,7 @@ export default function MobileApp() {
         <Route path="talea" element={<Screen title="Nuovo lotto da talea"><Cutting /></Screen>} />
         <Route path="ricevimento" element={<Screen title="Arrivo merce"><Receive /></Screen>} />
         <Route path="inventario" element={<CountScreen />} />
+        <Route path="trattamento" element={can('fitosanitario') ? <Screen title="Registra trattamento"><RegisterTreatment compact /></Screen> : <Navigate to="/m" replace />} />
         <Route path="*" element={<Navigate to="/m" replace />} />
       </Routes>
     </div>

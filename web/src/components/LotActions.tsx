@@ -352,7 +352,8 @@ const resPayload = (v: Record<number, string>) => Object.entries(v).map(([id, t]
 
 // ------------------------------------------------------------ Rinvaso
 
-export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: number; fromLocationId?: number | null; onClose: () => void; onDone: Done }) {
+/** `split` (Fase 4, D2): dividere un lotto = rinvaso nello stesso articolo senza vasi nuovi; la parte separata diventa un lotto figlio. */
+export function RepotModal({ lotId, fromLocationId, onClose, onDone, split }: { lotId: number; fromLocationId?: number | null; onClose: () => void; onDone: Done; split?: boolean }) {
   const { user } = useAuth();
   const toast = useToast();
   const lot = useLot(lotId);
@@ -378,9 +379,9 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
     if (!lot || !articles) return;
     const here = fromLocationId ? lot.positions.find((p: any) => p.location_id === fromLocationId)?.qty : lot.stock;
     setTaken(String(here ?? lot.stock));
-    const next = lot.article?.next_article ?? lot.article_code;
-    const pot = defaultPotFor(meta?.pots, next);
-    setChildren([{ article_code: next, qty: String(here ?? lot.stock), pot, pots: '', location: String(fromLocationId ?? lot.positions[0]?.location_id ?? '') }]);
+    const next = split ? lot.article_code : lot.article?.next_article ?? lot.article_code;
+    const pot = split && lot.pot_material_id ? String(lot.pot_material_id) : defaultPotFor(meta?.pots, next);
+    setChildren([{ article_code: next, qty: String(here ?? lot.stock), pot, pots: split ? '0' : '', location: String(fromLocationId ?? lot.positions[0]?.location_id ?? '') }]);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [lot, articles]);
   const { meta } = useAuth();
@@ -440,7 +441,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
 
   return (
     <Modal
-      title="Rinvasa"
+      title={split ? 'Dividi il lotto' : 'Rinvasa'}
       sub={lot ? <>Lotto <LotCode code={lot.code} size="sm" /> · {lot.article_code} · giacenza {n(lot.stock)} pz</> : null}
       onClose={onClose}
       width="max-w-3xl"
@@ -450,7 +451,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
             Prelevati {n(takenTotal)} = figli {n(placed)} + scarti {n(Number(scrap || 0))} {balance === 0 ? '✓' : `(differenza ${balance})`}
           </span>
           <Button variant="ghost" onClick={onClose}>Annulla</Button>
-          <Button variant="primary" loading={busy} disabled={!lot || balance !== 0} onClick={submit}>Conferma rinvaso</Button>
+          <Button variant="primary" loading={busy} disabled={!lot || balance !== 0} onClick={submit}>{split ? 'Conferma divisione' : 'Conferma rinvaso'}</Button>
         </>
       }
     >
@@ -458,6 +459,7 @@ export function RepotModal({ lotId, fromLocationId, onClose, onDone }: { lotId: 
         <Loading />
       ) : (
         <div className="space-y-4">
+          {split && <InfoBox tone="leaf">Scrivi in <b>Pezzi prelevati</b> quante piante separare: diventano un lotto figlio con lo stesso articolo e lo stesso vaso (vasi nuovi: 0). Il resto rimane nel lotto di partenza.</InfoBox>}
           <section>
             <h3 className="mb-2 text-[12px] font-semibold uppercase tracking-wider text-ink-3">Padre</h3>
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">

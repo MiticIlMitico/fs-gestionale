@@ -11,8 +11,9 @@ import { saveVariety, saveArticle, updateLocation } from './services/master.js';
 import * as ops from './services/ops.js';
 import { issueSale } from './services/sales.js';
 import { addIndirectCost, runAllocation, setSetting, settleIndirectCost } from './services/indirect.js';
-import { nowIso, stockAt, stockByLocation } from './services/core.js';
+import { nowIso, stockAt, stockByLocation, today } from './services/core.js';
 import { User, ALL_PERMISSIONS } from './domain/permissions.js';
+import { saveRecipe, registerTreatment, reverseTreatment, savePlan, addDays } from './services/phyto.js';
 
 export const DEMO_PASSWORDS = { admin: 'admin123', others: 'demo123' };
 
@@ -55,8 +56,9 @@ function seedDemoInner(db: DB) {
     perms.forEach((p) => insert(db, 'profile_permissions', { profile_id: id, perm: p }));
     return id;
   };
-  const capo = prof('Capo serra', ['carico', 'sposta', 'rinvasa', 'scarta', 'trasferisci', 'rettifiche', 'materiali', 'prenotazioni']);
-  const operatore = prof('Operatore serra', ['carico', 'sposta', 'scarta']);
+  // Fitosanitario (Fase 4): capo serra e operatori; NON l'ufficio commerciale né l'amministrazione costi
+  const capo = prof('Capo serra', ['carico', 'sposta', 'rinvasa', 'scarta', 'trasferisci', 'rettifiche', 'materiali', 'prenotazioni', 'fitosanitario']);
+  const operatore = prof('Operatore serra', ['carico', 'sposta', 'scarta', 'fitosanitario']);
   const commerciale = prof('Ufficio commerciale', ['prenotazioni', 'vendite', 'vedi_costi']);
   const contabile = prof('Amministrazione costi', ['costi_indiretti', 'vedi_costi', 'materiali']);
   const users = [
@@ -86,7 +88,11 @@ function seedDemoInner(db: DB) {
   const label = m('etichette', 'Etichetta lotto 10×5 cm', { format: '10×5 cm' });
   const soil = m('terriccio', 'Terriccio di esempio (demo)', { package: 'sacco 70 L' }, 'sacchi 70 L');
   const fert = m('concimi', 'Concime di esempio (demo)', { package: 'sacco 25 kg' }, 'sacchi 25 kg');
-  const phyto = m('fitosanitari', 'Prodotto fitosanitario di esempio (demo)', { package: 'flacone 1 L', active_ingredient: 'esempio' }, 'flaconi 1 L');
+  // Prodotti fitosanitari (Fase 4): nomi e dati di esempio, nessun prodotto reale. Unità L o kg: la dose usata si scrive in quella unità.
+  const fungi = m('fitosanitari', 'Fungicida di esempio (demo)', { package: 'flacone 1 L', active_ingredient: 'principio attivo di esempio', registration_no: 'DEMO-0001' }, 'L');
+  const insect = m('fitosanitari', 'Insetticida di esempio (demo)', { package: 'flacone 500 ml', active_ingredient: 'principio attivo di esempio', registration_no: 'DEMO-0002' }, 'L');
+  const acari = m('fitosanitari', 'Acaricida di esempio (demo)', { package: 'busta 1 kg', active_ingredient: 'principio attivo di esempio' }, 'kg');
+  const oil = m('fitosanitari', 'Olio bianco di esempio (demo)', { package: 'tanica 5 L' }, 'L');
 
   const buyPallets = (date: string, material: number, pallets: number, ppp: number, price: number, split: [number, number], supplier: string) => {
     const id = addPurchase(db, admin, { date, supplier, material_id: material, pallets, pcs_per_pallet: ppp, unit_price: price, document: `DDT ${supplier.slice(0, 3).toUpperCase()}-${Math.floor(rnd() * 900 + 100)}` }) as number;
@@ -112,8 +118,13 @@ function seedDemoInner(db: DB) {
   }
   for (const dt of ['2026-02-20', '2026-05-08', '2026-08-28', '2026-11-14'])
     addPurchase(db, admin, { date: dt, supplier: 'AgroForniture', material_id: fert, qty: 12, unit: 'sacchi 25 kg', unit_price: 38 + rnd() * 4, site_code: 'IT-001' });
-  for (const dt of ['2026-04-10', '2026-09-02'])
-    addPurchase(db, admin, { date: dt, supplier: 'AgroForniture', material_id: phyto, qty: 6, unit: 'flaconi 1 L', unit_price: 21.5, site_code: 'IT-001' });
+  addPurchase(db, admin, { date: '2026-04-10', supplier: 'AgroForniture', material_id: fungi, qty: 6, unit_price: 21.5, site_code: 'IT-001', document: 'DDT AF-311' });
+  addPurchase(db, admin, { date: '2026-09-02', supplier: 'AgroForniture', material_id: fungi, qty: 6, unit_price: 22.4, site_code: 'IT-001', document: 'DDT AF-640' });
+  addPurchase(db, admin, { date: '2026-05-12', supplier: 'AgroForniture', material_id: insect, qty: 2, unit_price: 58, site_code: 'IT-001', document: 'DDT AF-402' });
+  addPurchase(db, admin, { date: '2026-05-12', supplier: 'AgroForniture', material_id: acari, qty: 1, unit_price: 74, site_code: 'IT-002', document: 'DDT AF-402' });
+  addPurchase(db, admin, { date: '2026-06-03', supplier: 'AgroForniture', material_id: oil, qty: 10, unit_price: 6.8, site_code: 'IT-001', document: 'DDT AF-455' });
+  const recFungi = saveRecipe(db, admin, { name: 'Prevenzione funghi (demo)', target: 'Prevenzione oidio e muffe', notes: 'Ricetta di esempio', items: [{ material_id: fungi, dose: '2 ml/L', qty: 0.6 }] });
+  const recCocc = saveRecipe(db, admin, { name: 'Contro cocciniglia (demo)', target: 'Cocciniglia', notes: 'Ricetta di esempio', items: [{ material_id: oil, dose: '15 ml/L', qty: 1.5 }, { material_id: insect, dose: '0,5 ml/L', qty: 0.05 }] });
 
   // Varietà e articoli
   const V = (code: string, botanical_name: string, name_it: string, family: string, en: string, extra: any = {}) =>
@@ -249,6 +260,13 @@ function seedDemoInner(db: DB) {
   sell('2026-05-28', 'Garden Center Verde', 'DDT 101', [['V14-CITLIM', [[cit1.id, 60]]]]);
   ops.addReservation(db, giulia, ole2.id, { customer: 'Vivaio Sole di Puglia', qty: 60, delivery_date: '2026-12-18' });
 
+  // Trattamenti fitosanitari (Fase 4): valgono per l'intero lotto e scaricano il prodotto dalla sede
+  const treat = (date: string, lots: number[], products: { material_id: number; dose: string; qty: number }[], target: string, x: Record<string, any> = {}, user: User = marco) =>
+    registerTreatment(db, user, { date, lot_ids: lots, products, target, operator: user.full_name, ...x });
+  treat('2026-06-10', [lavCut.id, rosCut.id], [{ material_id: fungi, dose: '2 ml/L', qty: 0.6 }], 'Prevenzione oidio e muffe', { recipe_id: recFungi, preharvest_days: 7, treated_amount: 300, treated_unit: 'L' });
+  treat('2026-07-01', [fic55.id], [{ material_id: insect, dose: '0,5 ml/L', qty: 0.1 }], 'Afidi sulle punte', { preharvest_days: 14, notes: 'Prima del rinvaso in ø9' });
+  treat('2026-08-15', [traCut.id], [{ material_id: acari, dose: '0,3 g/L', qty: 0.12 }], 'Ragnetto rosso', { treated_amount: 120, treated_unit: 'm²' }, luca);
+
   // Costi indiretti marzo – giugno 2026 (Fase 3: mese per mese; bollette luce bimestrali, acqua trimestrale)
   const cost = (site: string, voce: string, from: string, to: string | null, amount: number, notes?: string, status: 'prevista' | 'sostenuta' = 'sostenuta', due_date?: string) =>
     addIndirectCost(db, sara, { site_code: site, voce, period_from: from, period_to: to ?? from, amount, notes, status, due_date }) as number;
@@ -339,11 +357,18 @@ function seedDemoInner(db: DB) {
   sell('2026-10-30', 'Flora Export GmbH', 'DDT 266', [['V14-OLEEUR', [[children[1].id, 80]]]]);
   sell('2026-11-21', 'Il Giardino di Anna', 'DDT 301', [['V09-TRAJAS', [[traCut.id, 250]]], ['V09-HEDHEL', [[hedCut.id, 180]]]]);
   scrap(myrCut.id, 31, 'malattia', '2026-10-09', luca);
+  // Un trattamento registrato per errore e stornato: il prodotto torna in giacenza
+  const wrong = treat('2026-10-15', [cit1.id], [{ material_id: insect, dose: '0,5 ml/L', qty: 0.08 }], 'Afidi');
+  reverseTreatment(db, marco, wrong.id, 'Registrato sul lotto sbagliato');
   scrap(fela.id, 25, 'qualita', '2026-11-05', luca);
   // Inventario di novembre: una differenza in S3
   ops.inventoryAdjust(db, marco, { lot_id: exA.id, location_id: loc('IT-001', 'S3'), counted: stockAt(db, exA.id, loc('IT-001', 'S3')) - 10, date: '2026-11-28' });
   // Blocco per malattia
   ops.blockLot(db, admin, boug.id, 'Sospetto attacco di cocciniglia: in attesa di verifica del tecnico');
+  treat('2026-12-02', [boug.id], [{ material_id: oil, dose: '15 ml/L', qty: 1.5 }, { material_id: insect, dose: '0,5 ml/L', qty: 0.05 }], 'Cocciniglia', { recipe_id: recCocc, preharvest_days: 21 });
+  // Programmati: uno a pochi giorni da oggi (compare in Home), uno più avanti su una serra intera
+  savePlan(db, marco, { due_date: addDays(today(), 3), lot_ids: [boug.id], recipe_id: recCocc, target: 'Cocciniglia: secondo passaggio', notes: 'Ripetere dopo 10–14 giorni' });
+  savePlan(db, marco, { due_date: addDays(today(), 20), location_id: loc('IT-001', 'S7'), recipe_id: recFungi });
   ops.addNote(db, marco, boug.id, 'Trattato con olio bianco il 2/12. Ricontrollare tra 10 giorni.');
   ops.addNote(db, luca, exA.id, 'Piante molto uniformi, ottime per il cliente tedesco.');
   ops.addReservation(db, giulia, children[1].id, { customer: 'Flora Export GmbH', qty: 50, delivery_date: '2027-02-10' });

@@ -200,6 +200,71 @@ function migrate(db: DB) {
   // UTE-2: i profili non si cancellano, si archiviano
   addColumn(db, 'profiles', 'archived', 'INTEGER NOT NULL DEFAULT 0');
   migrateMonthlyCosts(db);
+  migratePhyto(db);
+}
+
+/**
+ * Fase 4 (§6.1): reparto Fitosanitario.
+ * - Tabelle nuove per ricette, trattamenti (lotti, prodotti, serre) e programmazione.
+ * - FITO-1: il magazzino «fitosanitari» passa alla sezione Fitosanitario (colonna `section`) e ha giacenza vera per sede.
+ *   Gli acquisti già registrati con una sede diventano il carico iniziale (un movimento per acquisto, una volta sola);
+ *   quelli senza sede restano da sistemare con una rettifica di giacenza. Nessun dato esistente viene cambiato o perso.
+ */
+function migratePhyto(db: DB) {
+  addColumn(db, 'material_warehouses', 'section', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS phyto_recipes (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, target TEXT, notes TEXT, archived INTEGER NOT NULL DEFAULT 0,
+    created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS phyto_recipe_items (
+    id INTEGER PRIMARY KEY, recipe_id INTEGER NOT NULL REFERENCES phyto_recipes(id),
+    material_id INTEGER NOT NULL REFERENCES materials(id), dose TEXT, qty REAL
+  );
+  CREATE TABLE IF NOT EXISTS phyto_plans (
+    id INTEGER PRIMARY KEY, due_date TEXT NOT NULL, site_code TEXT NOT NULL REFERENCES sites(code),
+    location_id INTEGER REFERENCES locations(id), recipe_id INTEGER REFERENCES phyto_recipes(id), target TEXT, notes TEXT,
+    status TEXT NOT NULL DEFAULT 'programmato' CHECK (status IN ('programmato','eseguito','annullato')),
+    treatment_id INTEGER, created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS phyto_plan_lots (
+    plan_id INTEGER NOT NULL REFERENCES phyto_plans(id), lot_id INTEGER NOT NULL REFERENCES lots(id), PRIMARY KEY (plan_id, lot_id)
+  );
+  CREATE TABLE IF NOT EXISTS phyto_treatments (
+    id INTEGER PRIMARY KEY, op_id INTEGER NOT NULL UNIQUE REFERENCES operations(id), date TEXT NOT NULL,
+    site_code TEXT NOT NULL REFERENCES sites(code), target TEXT NOT NULL, recipe_id INTEGER REFERENCES phyto_recipes(id),
+    plan_id INTEGER REFERENCES phyto_plans(id), preharvest_days INTEGER, treated_amount REAL, treated_unit TEXT, notes TEXT,
+    created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS phyto_treatment_lots (
+    treatment_id INTEGER NOT NULL REFERENCES phyto_treatments(id), lot_id INTEGER NOT NULL REFERENCES lots(id),
+    pcs INTEGER NOT NULL, areas TEXT, PRIMARY KEY (treatment_id, lot_id)
+  );
+  CREATE INDEX IF NOT EXISTS phyto_tl_lot ON phyto_treatment_lots(lot_id);
+  CREATE TABLE IF NOT EXISTS phyto_treatment_products (
+    id INTEGER PRIMARY KEY, treatment_id INTEGER NOT NULL REFERENCES phyto_treatments(id),
+    material_id INTEGER NOT NULL REFERENCES materials(id), dose TEXT, qty REAL NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS phyto_treatment_areas (
+    treatment_id INTEGER NOT NULL REFERENCES phyto_treatments(id), location_id INTEGER NOT NULL REFERENCES locations(id),
+    PRIMARY KEY (treatment_id, location_id)
+  );`);
+
+  const w = one(db, "SELECT section FROM material_warehouses WHERE code = 'fitosanitari'");
+  if (!w || w.section) return;
+  tx(db, () => {
+    run(db, "UPDATE material_warehouses SET section = 'fitosanitario' WHERE code = 'fitosanitari'");
+    const legacy = all(
+      db,
+      `SELECT p.* FROM material_purchases p JOIN materials m ON m.id = p.material_id
+        WHERE m.warehouse_code = 'fitosanitari' AND p.site_code IS NOT NULL
+          AND NOT EXISTS (SELECT 1 FROM material_movements mm WHERE mm.purchase_id = p.id)`,
+    );
+    for (const p of legacy)
+      insert(db, 'material_movements', {
+        material_id: p.material_id, site_code: p.site_code, qty: p.qty, causale: 'acquisto', purchase_id: p.id, date: p.date,
+        user_id: p.created_by ?? null, notes: 'Carico dal registro acquisti (passaggio al reparto Fitosanitario)',
+      });
+  });
 }
 
 /**

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, FormEvent, ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen,
+  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/auth';
 import { api } from './lib/api';
@@ -23,6 +23,7 @@ import Varieties from './pages/Varieties';
 import Locations from './pages/Locations';
 import Materials, { MaterialWarehouse, MaterialDetail } from './pages/Materials';
 import Costs from './pages/Costs';
+import Phyto from './pages/Phyto';
 import UsersPage from './pages/Users';
 import MobileApp from './mobile/MobileApp';
 
@@ -100,6 +101,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/carico/talea', label: 'Nuove talee', hint: 'Crea un lotto di talee messe a radicare', icon: Sprout, perm: 'carico' },
       { to: '/vendite', label: 'Vendite', hint: 'Scarica dal magazzino le piante vendute', icon: Receipt, perm: 'vendite' },
       { to: '/inventario', label: 'Inventario', hint: 'Inserisci i conteggi fatti in serra', icon: ClipboardCheck, perm: 'rettifiche' },
+      { to: '/fitosanitario', label: 'Fitosanitario', hint: 'Trattamenti sui lotti, prodotti, ricette e programmazione', icon: SprayCan, perm: 'fitosanitario' },
       { to: '/movimenti', label: 'Storico', hint: 'Tutte le operazioni registrate, con chi e quando', icon: History },
     ],
   },
@@ -298,6 +300,8 @@ function Routed() {
               <Route path="/materiali/m/:id" element={<MaterialDetail />} />
               <Route path="/materiali/:code" element={<MaterialWarehouse />} />
               <Route path="/costi" element={<Guard perm="vedi_costi"><Costs /></Guard>} />
+              <Route path="/fitosanitario" element={<Guard perm="fitosanitario"><Phyto /></Guard>} />
+              <Route path="/fitosanitario/prodotti/:id" element={<Guard perm="fitosanitario"><MaterialDetail /></Guard>} />
               <Route path="/utenti" element={<Guard admin><UsersPage /></Guard>} />
               <Route path="/guida" element={<Guide />} />
               <Route path="*" element={<Navigate to="/" />} />

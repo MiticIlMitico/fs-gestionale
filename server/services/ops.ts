@@ -507,6 +507,7 @@ export function reverseOp(db: DB, user: User, opId: number, reason: string, _ski
     if (op.reversal_of) fail('Uno storno non si storna: registra una nuova operazione');
     if (op.reversed_by) fail('Operazione già stornata');
     if (op.sale_doc_id && !_skipPerm) fail('Questa è una vendita: annulla il documento dalla pagina Vendite');
+    if (op.type === 'trattamento') fail('Questo è un trattamento fitosanitario: stornalo dalla sezione Fitosanitario › Cronologia');
     const date = new Date().toISOString().slice(0, 10);
     const rev = createOp(db, user, { type: 'storno', date, notes: reason.trim(), reversal_of: op.id, sale_doc_id: op.sale_doc_id });
 

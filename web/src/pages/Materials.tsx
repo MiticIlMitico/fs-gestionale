@@ -1,6 +1,6 @@
 import { useState } from 'react';
-import { Link, useNavigate, useParams } from 'react-router-dom';
-import { Plus, Package, ShoppingCart, Share2, ClipboardCheck } from 'lucide-react';
+import { Link, Navigate, useNavigate, useParams } from 'react-router-dom';
+import { Plus, Package, ShoppingCart, Share2, ClipboardCheck, SprayCan, ArrowRight } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, eur, eur3, date, today } from '../lib/format';
@@ -18,10 +18,11 @@ export default function Materials() {
       <PageHeader
         icon={<Package size={21} />}
         title="Materiali"
-        sub="Un magazzino per ogni tipo di materiale: vasi, ciotole, vassoi, etichette, terriccio, concimi, fitosanitari e altro."
+        sub="Un magazzino per ogni tipo di materiale: vasi, ciotole, vassoi, etichette, terriccio, concimi e altro. I prodotti fitosanitari sono nel reparto Fitosanitario."
         help={<ul>
           <li><b>A pezzo</b> (vasi, ciotole, vassoi, etichette): giacenza contata per sede. Si comprano a bancali e con <b>Distribuisci alle sedi</b> si dice quanti vanno a IT-001 e quanti a IT-002. Nel rinvaso i vasi escono da soli.</li>
-          <li><b>Solo registro</b> (terriccio, concimi, fitosanitari): si registrano gli acquisti per vedere ogni quanto si ricompra e come cambia il prezzo. Non entrano nel costo dei lotti.</li>
+          <li><b>Solo registro</b> (terriccio, concimi): si registrano gli acquisti per vedere ogni quanto si ricompra e come cambia il prezzo. Non entrano nel costo dei lotti.</li>
+          <li>I <b>prodotti fitosanitari</b> si gestiscono nella sezione <b>Fitosanitario</b>, con giacenza per sede che scende da sola a ogni trattamento.</li>
           <li>Ogni magazzino chiede solo i dati che servono: il diametro per vasi e ciotole, i fori per i vassoi, la confezione per terriccio e concimi.</li>
           <li>L'<b>unità di misura</b> si sceglie quando crei il materiale e non si cambia: lo stesso prodotto in una confezione diversa è un altro materiale.</li>
           <li>L'amministratore può aggiungere altri magazzini.</li>
@@ -31,7 +32,17 @@ export default function Materials() {
       />
       {loading && !data ? <Loading /> : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {data?.map((w) => (
+          {data?.map((w) => w.section === 'fitosanitario' ? (
+            // FITO-1: i fitosanitari vivono nel reparto Fitosanitario; qui resta solo un collegamento
+            <Link key={w.code} to="/fitosanitario?tab=prodotti" className="group rounded-[20px] border border-dashed border-line-strong bg-white/60 p-4 hover:bg-white">
+              <div className="flex items-center justify-between">
+                <SprayCan size={18} className="text-leaf" />
+                <Badge>collegamento</Badge>
+              </div>
+              <div className="mt-3 flex items-center gap-1.5 text-base font-semibold group-hover:text-leaf">{w.name} <ArrowRight size={15} /></div>
+              <div className="mt-1 text-[12.5px] text-ink-3">Si gestiscono nel reparto Fitosanitario: giacenza per sede e scarico a ogni trattamento.</div>
+            </Link>
+          ) : (
             <Link key={w.code} to={`/materiali/${w.code}`} className="group rounded-[20px] bg-white shadow-[var(--shadow-card)] p-4 hover:border-leaf">
               <div className="flex items-center justify-between">
                 <Package size={18} className="text-leaf" />
@@ -59,7 +70,7 @@ export default function Materials() {
   );
 }
 
-function PurchaseModal({ material, onClose, onDone }: { material: any; onClose: () => void; onDone: () => void }) {
+export function PurchaseModal({ material, onClose, onDone }: { material: any; onClose: () => void; onDone: () => void }) {
   const { meta } = useAuth();
   const piece = material.mode === 'pezzo';
   const [f, setF] = useState<any>({ date: today(), supplier: '', qty: '', unit: material.unit, pallets: '', pcs_per_pallet: '', unit_price: '', total: '', document: '', site_code: piece ? '' : 'IT-001' });
@@ -119,7 +130,7 @@ function DistributeModal({ purchase, onClose, onDone }: { purchase: any; onClose
 }
 
 /** MAT-1: i campi vengono dalla configurazione del magazzino (server/domain/materialFields.ts) */
-function MaterialForm({ warehouse, initial, onClose, onDone }: { warehouse: { code: string; name: string; mode: string; is_pot?: number }; initial?: any; onClose: () => void; onDone: () => void }) {
+export function MaterialForm({ warehouse, initial, onClose, onDone }: { warehouse: { code: string; name: string; mode: string; is_pot?: number }; initial?: any; onClose: () => void; onDone: () => void }) {
   const cfg = warehouseConfig(warehouse);
   const [f, setF] = useState<any>(() => initial
     ? { ...initial, ...Object.fromEntries(cfg.fields.map((x) => [x.key, materialValue(initial, x.key) ?? ''])) }
@@ -166,6 +177,7 @@ export function MaterialWarehouse() {
   const { data, loading, reload } = useFetch<any[]>('/materials', { warehouse: code });
   const [modal, setModal] = useState<any>(null);
   if (!w) return <div className="p-6">Magazzino non trovato</div>;
+  if (w.section === 'fitosanitario') return <Navigate to="/fitosanitario?tab=prodotti" replace />;
   const piece = w.mode === 'pezzo';
   // Solo le colonne pertinenti: quelle del magazzino che hanno almeno un valore
   const cols = warehouseConfig(w).fields.filter((x) => x.column && (data ?? []).some((m) => cell(m, x) !== '–'));
@@ -231,6 +243,11 @@ function PriceTrend({ points }: { points: { date: string; unit_price: number }[]
   );
 }
 
+const MOV_LABEL: Record<string, string> = {
+  acquisto: 'Acquisto', distribuzione: 'Distribuzione alle sedi', rettifica: 'Rettifica dopo conteggio', rinvaso: 'Uscita nel rinvaso', storno: 'Storno',
+  trattamento: 'Trattamento', storno_trattamento: 'Storno trattamento',
+};
+
 export function MaterialDetail() {
   const { id } = useParams();
   const { can, meta } = useAuth();
@@ -240,15 +257,20 @@ export function MaterialDetail() {
   const [adj, setAdj] = useState({ site_code: 'IT-001', counted: '' });
   const act = useAction();
   if (loading && !m) return <div className="p-6"><Loading /></div>;
-  const piece = m.mode === 'pezzo';
+  // FITO-1: un prodotto fitosanitario si gestisce con il permesso «fitosanitario» e ha giacenza per sede
+  const phyto = m.section === 'fitosanitario';
+  const perm = phyto ? 'fitosanitario' : 'materiali';
+  const piece = m.mode === 'pezzo' || phyto;
   const done = (msg: string) => { setModal(null); reload(); toast(msg); };
   return (
     <div className="mx-auto max-w-[1300px] px-4 pb-12 pt-2 sm:px-6 lg:px-8">
-      <PageHeader crumbs={<><Link to="/materiali" className="hover:underline">Magazzini materiali</Link> / <Link to={`/materiali/${m.warehouse_code}`} className="hover:underline">{m.warehouse_name}</Link></>} title={m.description}
+      <PageHeader crumbs={phyto
+          ? <><Link to="/fitosanitario" className="hover:underline">Fitosanitario</Link> / <Link to="/fitosanitario?tab=prodotti" className="hover:underline">Prodotti</Link></>
+          : <><Link to="/materiali" className="hover:underline">Magazzini materiali</Link> / <Link to={`/materiali/${m.warehouse_code}`} className="hover:underline">{m.warehouse_name}</Link></>} title={m.description}
         sub={[...warehouseConfig({ code: m.warehouse_code, mode: m.mode }).fields.filter((x) => cell(m, x) !== '–').map((x) => `${x.label.replace(/ \(cm\)$/, '')}: ${cell(m, x)}`), `unità: ${m.unit}`].join(' · ')}
-        actions={can('materiali') && <><Button onClick={() => setModal({ t: 'edit' })}>Modifica</Button><Button variant="primary" icon={<ShoppingCart size={15} />} onClick={() => setModal({ t: 'buy' })}>Registra acquisto</Button></>} />
+        actions={can(perm) && <><Button onClick={() => setModal({ t: 'edit' })}>Modifica</Button><Button variant="primary" icon={<ShoppingCart size={15} />} onClick={() => setModal({ t: 'buy' })}>Registra acquisto</Button></>} />
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        {piece && meta!.sites.map((s) => <div key={s.code} className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Giacenza {s.code}</div><div className={cx('num text-xl font-semibold', m.stock[s.code] < 0 && 'text-rust')}>{n(m.stock[s.code])} {m.unit}</div></div>)}
+        {piece && meta!.sites.map((s) => <div key={s.code} className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Giacenza {s.code}</div><div className={cx('num text-xl font-semibold', m.stock[s.code] < 0 && 'text-rust')}>{n(Math.round(m.stock[s.code] * 1000) / 1000)} {m.unit}</div></div>)}
         <div className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Ultimo prezzo</div><div className="num text-xl font-semibold">{eur3(m.last_price)}</div></div>
         <div className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Si riacquista in media ogni</div><div className="num text-xl font-semibold">{m.avg_repurchase_days != null ? `${m.avg_repurchase_days} giorni` : '–'}</div>{m.avg_repurchase_days != null && <div className="text-[11.5px] text-ink-3">circa {Math.round(m.avg_repurchase_days / 7)} settimane</div>}</div>
       </div>
@@ -267,16 +289,16 @@ export function MaterialDetail() {
       <Card title="Storico acquisti" className="mt-4" pad={false}>
         {!m.purchases.length ? <Empty>Nessun acquisto</Empty> : (
           <table className="w-full text-[13px]">
-            <thead><tr><Th>Data</Th><Th>Fornitore</Th><Th>Documento</Th><Th className="text-right">Quantità</Th>{piece && <Th>Bancali</Th>}<Th className="text-right">€/unità</Th><Th className="text-right">Totale</Th><Th>Sede</Th><Th /></tr></thead>
+            <thead><tr><Th>Data</Th><Th>Fornitore</Th><Th>Documento</Th><Th className="text-right">Quantità</Th>{m.mode === 'pezzo' && <Th>Bancali</Th>}<Th className="text-right">€/unità</Th><Th className="text-right">Totale</Th><Th>Sede</Th><Th /></tr></thead>
             <tbody>
               {m.purchases.map((p: any) => (
                 <tr key={p.id}>
                   <Td className="num">{date(p.date)}</Td><Td>{p.supplier ?? '–'}</Td><Td>{p.document ?? '–'}</Td>
                   <Td className="text-right num">{n(p.qty)} {p.unit}</Td>
-                  {piece && <Td className="num">{p.pallets ? `${p.pallets} × ${n(p.pcs_per_pallet)}` : '–'}</Td>}
+                  {m.mode === 'pezzo' && <Td className="num">{p.pallets ? `${p.pallets} × ${n(p.pcs_per_pallet)}` : '–'}</Td>}
                   <Td className="text-right num">{eur3(p.unit_price)}</Td><Td className="text-right num">{eur(p.total)}</Td>
                   <Td>{p.site_code ?? (piece ? <span className="text-[12px]">{n(p.distributed)} / {n(p.qty)} distribuiti</span> : '–')}</Td>
-                  <Td className="text-right">{piece && !p.site_code && p.distributed < p.qty && can('materiali') && <Button size="sm" icon={<Share2 size={13} />} onClick={() => setModal({ t: 'dist', p })}>Distribuisci alle sedi</Button>}</Td>
+                  <Td className="text-right">{piece && !p.site_code && p.distributed < p.qty && can(perm) && <Button size="sm" icon={<Share2 size={13} />} onClick={() => setModal({ t: 'dist', p })}>Distribuisci alle sedi</Button>}</Td>
                 </tr>
               ))}
             </tbody>
@@ -285,11 +307,11 @@ export function MaterialDetail() {
       </Card>
       {piece && (
         <div className="mt-4 grid gap-4 lg:grid-cols-3">
-          {can('materiali') && (
+          {can(perm) && (
             <Card title="Rettifica giacenza">
               <div className="space-y-3">
                 <Field label="Sede"><Select value={adj.site_code} onChange={(e) => setAdj({ ...adj, site_code: e.target.value })}>{meta!.sites.map((s) => <option key={s.code}>{s.code}</option>)}</Select></Field>
-                <Field label="Pezzi contati" required><Input type="number" value={adj.counted} onChange={(e) => setAdj({ ...adj, counted: e.target.value })} /></Field>
+                <Field label={phyto ? `Quantità contata (${m.unit})` : 'Pezzi contati'} required><Input type="number" step="any" value={adj.counted} onChange={(e) => setAdj({ ...adj, counted: e.target.value })} /></Field>
                 <Button icon={<ClipboardCheck size={15} />} loading={act.busy} onClick={() => act.run(async () => { const r = await api(`/materials/${m.id}/adjust`, { body: adj }); toast(r.diff ? `Giacenza corretta: ${r.diff > 0 ? '+' : ''}${n(r.diff)} ${m.unit}` : 'Il conteggio coincide con la giacenza: nessuna correzione'); setAdj({ ...adj, counted: '' }); reload(); })}>Registra conteggio</Button>
                 <ErrorBox>{act.error}</ErrorBox>
               </div>
@@ -299,7 +321,7 @@ export function MaterialDetail() {
             <div className="max-h-96 overflow-y-auto scroll-thin">
               <table className="w-full text-[13px]">
                 <thead><tr><Th>Data</Th><Th>Sede</Th><Th>Causale</Th><Th className="text-right">Q.tà</Th><Th>Lotto</Th><Th>Utente</Th></tr></thead>
-                <tbody>{m.movements.map((x: any) => <tr key={x.id}><Td className="num">{date(x.date)}</Td><Td>{x.site_code}</Td><Td>{x.causale}</Td><Td className={cx('text-right num', x.qty < 0 ? 'text-rust' : 'text-leaf')}>{x.qty > 0 ? '+' : ''}{n(x.qty)}</Td><Td>{x.lot_code && <Link to={`/lotti/${x.lot_id}`} className="font-mono text-[12px] hover:underline">{x.lot_code}</Link>}</Td><Td>{x.user_name}</Td></tr>)}</tbody>
+                <tbody>{m.movements.map((x: any) => <tr key={x.id}><Td className="num">{date(x.date)}</Td><Td>{x.site_code}</Td><Td>{MOV_LABEL[x.causale] ?? x.causale}{x.notes && <div className="text-[11px] text-ink-3">{x.notes}</div>}</Td><Td className={cx('text-right num', x.qty < 0 ? 'text-rust' : 'text-leaf')}>{x.qty > 0 ? '+' : ''}{n(x.qty)}</Td><Td>{x.lot_code && <Link to={`/lotti/${x.lot_id}`} className="font-mono text-[12px] hover:underline">{x.lot_code}</Link>}</Td><Td>{x.user_name}</Td></tr>)}</tbody>
               </table>
             </div>
           </Card>
@@ -308,6 +330,7 @@ export function MaterialDetail() {
       {modal?.t === 'buy' && <PurchaseModal material={m} onClose={() => setModal(null)} onDone={() => done('Acquisto registrato')} />}
       {modal?.t === 'dist' && <DistributeModal purchase={modal.p} onClose={() => setModal(null)} onDone={() => done('Distribuzione registrata')} />}
       {modal?.t === 'edit' && <MaterialForm warehouse={{ code: m.warehouse_code, name: m.warehouse_name, mode: m.mode, is_pot: m.is_pot }} initial={m} onClose={() => setModal(null)} onDone={() => done('Materiale salvato')} />}
+      {phyto && <div className="mt-4"><InfoBox>Prodotto fitosanitario: la giacenza scende da sola a ogni trattamento e risale se il trattamento si storna. Non entra nel costo del lotto.</InfoBox></div>}
       {!piece && <div className="mt-4"><InfoBox>Materiale sfuso o di consumo: resta nel registro acquisti e non entra nel costo del lotto.</InfoBox></div>}
     </div>
   );

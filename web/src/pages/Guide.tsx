@@ -2,7 +2,7 @@ import { useState, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { showWelcomeAgain } from '../components/Welcome';
 import {
-  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen,
+  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Split,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { cx } from '../components/ui';
@@ -62,12 +62,30 @@ const TASKS: Task[] = [
     steps: ['Solo l\'amministratore può bloccare: apri il lotto e premi "Blocca", scrivendo il motivo.', 'Un lotto bloccato non si vende, non si sposta e non si rinvasa.', 'Per sbloccarlo serve di nuovo un motivo. Tutto resta nello storico del lotto.'],
   },
   {
+    icon: SprayCan, title: 'Ho fatto un trattamento fitosanitario', when: 'Dopo ogni trattamento, anche dal telefono (Trattamento).', to: '/fitosanitario', cta: 'Apri Fitosanitario', perm: 'fitosanitario',
+    steps: [
+      'In Fitosanitario › Registra trattamento scegli i lotti: cerca il codice (bastano le ultime cifre), l\'articolo o la serra, oppure aggiungi tutti i lotti di una serra.',
+      'Scrivi data, avversità o motivo e chi l\'ha fatto. Se usi una ricetta, prodotti e dosi si compilano da soli.',
+      'Per ogni prodotto scrivi la dose e la quantità usata: esce da sola dal magazzino della sede dei lotti.',
+      'Tempo di carenza, superficie o volume trattato e note sono facoltativi (sezione «Dati per il registro»).',
+      'Sbagliato? In Cronologia premi «Storna»: il trattamento resta come stornato e il prodotto torna in giacenza.',
+    ],
+  },
+  {
+    icon: Split, title: 'Voglio trattare solo una parte di un lotto', when: 'Il trattamento vale sempre per tutto il lotto.', to: '/lotti', cta: 'Apri i Lotti', perm: 'rinvasa',
+    steps: [
+      'Prima dividi il lotto: apri il lotto e scegli «Rinvasa», oppure dal modulo del trattamento usa il collegamento «Dividi il lotto».',
+      'Lascia lo stesso articolo e lo stesso vaso, scrivi in «Pezzi prelevati» quante piante separare e metti 0 vasi nuovi.',
+      'Nasce un lotto figlio (es. -A): registra il trattamento solo su quello. Il lotto di partenza resta non trattato.',
+    ],
+  },
+  {
     icon: Calculator, title: 'Voglio sapere quanto costa una pianta', when: 'Per fare i prezzi.', to: '/costi', cta: 'Apri Costi', perm: 'vedi_costi',
     steps: ['Inserisci per sede le spese di luce, acqua e manodopera con il mese di competenza (una bolletta di due mesi: periodo da–a). Quelle in arrivo come «prevista».', 'A mese finito premi "Ripartisci": le spese sostenute si dividono sui lotti presenti in base a pezzi × giorni di presenza.', 'Nella scheda di ogni lotto trovi costo accumulato e costo per pianta (acquisto + vasi + quota spese).'],
   },
   {
     icon: Package, title: 'Ho comprato vasi, terriccio o altro', when: 'All\'arrivo di materiali.', to: '/materiali', cta: 'Apri Materiali', perm: 'materiali',
-    steps: ['Apri il magazzino del materiale (vasi, ciotole, vassoi, terriccio…).', 'Registra l\'acquisto: per vasi e ciotole indichi bancali e pezzi per bancale, poi "Distribuisci alle sedi".', 'Terriccio, concimi e fitosanitari restano solo nel registro acquisti: vedi ogni quanto li ricompri e come cambia il prezzo.'],
+    steps: ['Apri il magazzino del materiale (vasi, ciotole, vassoi, terriccio…).', 'Registra l\'acquisto: per vasi e ciotole indichi bancali e pezzi per bancale, poi "Distribuisci alle sedi".', 'Terriccio e concimi restano solo nel registro acquisti: vedi ogni quanto li ricompri e come cambia il prezzo.', 'I prodotti fitosanitari si comprano in Fitosanitario › Prodotti: lì hanno la giacenza per sede.'],
   },
 ];
 
