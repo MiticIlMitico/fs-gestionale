@@ -1,6 +1,6 @@
 // Magazzini materiali (§5.5)
 import { DB, all, one, run, insert, tx } from '../db.js';
-import { User, requirePerm, requireAdmin, fail } from '../domain/permissions.js';
+import { User, can, requirePerm, requireAdmin, fail } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
 import { checkDate, nowIso, lastPrice, materialStock, logChange } from './core.js';
 import { warehouseConfig, normalizeMaterialFields } from '../domain/materialFields.js';
@@ -81,7 +81,8 @@ export function saveMaterial(db: DB, user: User, inp: any) {
   const w = one(db, 'SELECT * FROM material_warehouses WHERE code = ?', inp.warehouse_code);
   if (!w) requirePerm(user, 'materiali');
   if (!w) fail('Magazzino inesistente');
-  requirePerm(user, permFor(w));
+  // I concimi si creano e correggono anche dal quaderno di campagna
+  if (!(w.code === 'concimi' && can(user, 'fitosanitario'))) requirePerm(user, permFor(w));
   if (!inp.description?.trim()) fail('Nome del materiale obbligatorio');
   // MAT-1: i campi dipendono dal magazzino (configurazione unica in domain/materialFields)
   const cfg = warehouseConfig(w);

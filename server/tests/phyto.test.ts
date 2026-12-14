@@ -62,7 +62,7 @@ describe('Prodotti: giacenza per sede e scarico automatico', () => {
     const r = registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [lot.id], products: [{ material_id: p, dose: '2 ml/L', qty: '0,6' }], target: 'Oidio', preharvest_days: 7 });
     expect(materialStock(db, p, 'IT-001')).toBeCloseTo(4.4, 6);
     expect(one(db, 'SELECT causale, qty, op_id FROM material_movements WHERE op_id = ?', r.op_id)).toMatchObject({ causale: 'trattamento', qty: -0.6 });
-    expect(r.warnings).toEqual([]);
+    expect(r.warnings.filter((w) => !/giorni dopo il trattamento/.test(w))).toEqual([]); // la data fissa del test è oltre i 30 giorni
     // I trattamenti non entrano nel costo del lotto e non muovono le piante
     expect(costOf(db, lot.id)).toBe(costBefore);
     expect(stockOf(db, lot.id)).toBe(500);

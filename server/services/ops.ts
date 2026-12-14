@@ -1,4 +1,5 @@
 // Movimenti sui lotti: carichi, spostamenti, scarti, rettifiche, trasformazioni, storni (§4–§5)
+import { EVENT_KINDS } from '../domain/fieldEvents.js';
 import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, requireAdmin, fail, can } from '../domain/permissions.js';
 import { costOut, allocate, round2 } from '../domain/costs.js';
@@ -508,6 +509,7 @@ export function reverseOp(db: DB, user: User, opId: number, reason: string, _ski
     if (op.reversed_by) fail('Operazione già stornata');
     if (op.sale_doc_id && !_skipPerm) fail('Questa è una vendita: annulla il documento dalla pagina Vendite');
     if (op.type === 'trattamento') fail('Questo è un trattamento fitosanitario: stornalo da Quaderno di campagna › Cronologia');
+    if (Object.hasOwn(EVENT_KINDS, op.type)) fail('Questa attività si storna da Quaderno di campagna › Attività');
     const date = new Date().toISOString().slice(0, 10);
     const rev = createOp(db, user, { type: 'storno', date, notes: reason.trim(), reversal_of: op.id, sale_doc_id: op.sale_doc_id });
 

@@ -49,7 +49,7 @@ export function createLocation(db: DB, user: User, inp: { site_code: string; par
   return insert(db, 'locations', { site_code: inp.site_code, parent_id: inp.parent_id ?? null, level, code, type, name: inp.name?.trim() || null, sqm: inp.sqm ?? null });
 }
 
-export function updateLocation(db: DB, user: User, id: number, inp: { code?: string; name?: string; archived?: boolean; sqm?: number | null }) {
+export function updateLocation(db: DB, user: User, id: number, inp: { code?: string; name?: string; archived?: boolean; sqm?: number | null; cadastral_ref?: string | null; pcg_ref?: string | null }) {
   requirePerm(user, 'posizioni');
   const l = one(db, 'SELECT * FROM locations WHERE id = ?', id);
   if (!l) fail('Posizione non trovata', 404);
@@ -64,6 +64,12 @@ export function updateLocation(db: DB, user: User, id: number, inp: { code?: str
     if (inp.name !== undefined && (inp.name ?? '') !== (l.name ?? '')) {
       run(db, 'UPDATE locations SET name = ? WHERE id = ?', inp.name || null, id);
       logChange(db, user, 'locations', id, 'name', l.name, inp.name);
+    }
+    for (const k of ['cadastral_ref', 'pcg_ref'] as const) {
+      const v = inp[k] === undefined ? undefined : inp[k]?.trim() || null;
+      if (v === undefined || v === (l[k] ?? null)) continue;
+      run(db, `UPDATE locations SET ${k} = ? WHERE id = ?`, v, id);
+      logChange(db, user, 'locations', id, k, l[k], v);
     }
     if (inp.sqm !== undefined) run(db, 'UPDATE locations SET sqm = ? WHERE id = ?', inp.sqm, id);
     if (inp.archived !== undefined) {
@@ -95,7 +101,7 @@ export function locationTree(db: DB, opts: { includeArchived?: boolean } = {}) {
     const lots = new Set<number>(own?.lots ?? []);
     children.forEach((c: any) => c._lots.forEach((x: number) => lots.add(x)));
     return {
-      id: l.id, code: l.code, full_code: l.parent_id ? null : `${l.site_code}-${l.code}`, level: l.level, type: l.type, name: l.name, sqm: l.sqm,
+      id: l.id, code: l.code, full_code: l.parent_id ? null : `${l.site_code}-${l.code}`, level: l.level, type: l.type, name: l.name, sqm: l.sqm, cadastral_ref: l.cadastral_ref, pcg_ref: l.pcg_ref,
       archived: !!l.archived, site_code: l.site_code, children, lots: lots.size, pcs: (own?.pcs ?? 0) + children.reduce((s: number, c: any) => s + c.pcs, 0), _lots: lots,
     };
   };
@@ -148,6 +154,22 @@ export function saveVariety(db: DB, user: User, inp: any, isNew: boolean) {
     });
   }
   return code;
+}
+
+/** Codici EPPO di più varietà insieme (Quaderno di campagna › Azienda e operatori) */
+export function saveEppoCodes(db: DB, user: User, codes: Record<string, string>) {
+  requirePerm(user, 'articoli');
+  tx(db, () => {
+    for (const [code, v] of Object.entries(codes)) {
+      const b = one(db, 'SELECT eppo_code, botanical_name FROM varieties WHERE code = ?', code);
+      if (!b) fail('Varietà non trovata', 404);
+      const eppo = String(v ?? '').trim().toUpperCase() || null;
+      if (eppo && !EPPO_RE.test(eppo)) fail(`Codice EPPO di ${b.botanical_name}: 5 o 6 lettere maiuscole o cifre`);
+      if (eppo === (b.eppo_code ?? null)) continue;
+      run(db, 'UPDATE varieties SET eppo_code = ? WHERE code = ?', eppo, code);
+      logChange(db, user, 'varieties', code, 'eppo_code', b.eppo_code, eppo);
+    }
+  });
 }
 
 export function listVarieties(db: DB) {

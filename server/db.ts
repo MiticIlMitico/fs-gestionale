@@ -219,7 +219,55 @@ function migrateFieldRegister(db: DB) {
     active_substances TEXT, content TEXT, parallel_import INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
     registered_on TEXT, expires_on TEXT, revoked_on TEXT, revoke_reason TEXT,
     notes TEXT, edited TEXT NOT NULL DEFAULT '[]'
+  );
+  CREATE TABLE IF NOT EXISTS phyto_operators (
+    id INTEGER PRIMARY KEY, name TEXT NOT NULL, tax_code TEXT, role TEXT NOT NULL DEFAULT 'dipendente',
+    license_no TEXT, license_expires TEXT, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
   );`);
+  db.exec(`CREATE TABLE IF NOT EXISTS phyto_label_uses (
+    id INTEGER PRIMARY KEY, material_id INTEGER NOT NULL REFERENCES materials(id), variety_code TEXT REFERENCES varieties(code), target TEXT,
+    dose_min REAL, dose_max REAL, dose_unit TEXT, max_treatments INTEGER, min_interval_days INTEGER, preharvest_days INTEGER, reentry_hours REAL,
+    notes TEXT, archived INTEGER NOT NULL DEFAULT 0, created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS field_events (
+    id INTEGER PRIMARY KEY, op_id INTEGER NOT NULL REFERENCES operations(id), kind TEXT NOT NULL CHECK (kind IN ('concimazione','irrigazione','operazione')),
+    date TEXT NOT NULL, start_time TEXT, site_code TEXT NOT NULL REFERENCES sites(code), advisor TEXT, data TEXT NOT NULL DEFAULT '{}', notes TEXT,
+    created_by INTEGER REFERENCES users(id), created_at TEXT NOT NULL
+  );
+  CREATE TABLE IF NOT EXISTS field_event_areas (
+    event_id INTEGER NOT NULL REFERENCES field_events(id), location_id INTEGER NOT NULL REFERENCES locations(id), PRIMARY KEY (event_id, location_id)
+  );
+  CREATE TABLE IF NOT EXISTS field_event_lots (
+    event_id INTEGER NOT NULL REFERENCES field_events(id), lot_id INTEGER NOT NULL REFERENCES lots(id), pcs INTEGER NOT NULL, PRIMARY KEY (event_id, lot_id)
+  );
+  CREATE TABLE IF NOT EXISTS field_event_products (
+    id INTEGER PRIMARY KEY, event_id INTEGER NOT NULL REFERENCES field_events(id), material_id INTEGER NOT NULL REFERENCES materials(id),
+    name TEXT NOT NULL, npk TEXT, qty REAL NOT NULL, unit TEXT NOT NULL
+  );`);
+  // Cosa si è trattato (piante, piante pronte, sementi), chi l'ha consigliato, rientro ed esito dei controlli di etichetta
+  addColumn(db, 'phyto_treatments', 'subject', "TEXT NOT NULL DEFAULT 'piante'");
+  addColumn(db, 'phyto_treatments', 'variety_code', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'advisor', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'reentry_hours', 'REAL');
+  addColumn(db, 'phyto_treatments', 'checks', 'TEXT');
+  // Operatore e patentino com'erano il giorno del trattamento; motivo se si è usato un prodotto non più ammesso
+  addColumn(db, 'phyto_treatments', 'operator_id', 'INTEGER');
+  addColumn(db, 'phyto_treatments', 'operator_license', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'operator_license_expires', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'override_reason', 'TEXT');
+  addColumn(db, 'phyto_treatment_areas', 'sqm', 'REAL');
+  // Nome e numero di registrazione com'erano: cambiare la scheda del prodotto non riscrive il registro
+  addColumn(db, 'phyto_treatment_products', 'product_name', 'TEXT');
+  addColumn(db, 'phyto_treatment_products', 'registration_no', 'TEXT');
+  addColumn(db, 'phyto_treatment_products', 'active_ingredient', 'TEXT');
+  db.exec(`UPDATE phyto_treatment_products SET
+    product_name = (SELECT description FROM materials m WHERE m.id = material_id),
+    registration_no = (SELECT json_extract(m.attrs, '$.registration_no') FROM materials m WHERE m.id = material_id),
+    active_ingredient = (SELECT json_extract(m.attrs, '$.active_ingredient') FROM materials m WHERE m.id = material_id)
+    WHERE product_name IS NULL`);
+  // Riferimenti dell'appezzamento (catasto e Piano Colturale Grafico), facoltativi
+  addColumn(db, 'locations', 'cadastral_ref', 'TEXT');
+  addColumn(db, 'locations', 'pcg_ref', 'TEXT');
 }
 
 /**

@@ -2,7 +2,7 @@ import { useState, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { showWelcomeAgain } from '../components/Welcome';
 import {
-  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Split,
+  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Droplets, Split,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { cx } from '../components/ui';
@@ -74,11 +74,23 @@ const TASKS: Task[] = [
   {
     icon: SprayCan, title: 'Ho fatto un trattamento fitosanitario', when: 'Dopo ogni trattamento, anche dal telefono (Trattamento).', to: '/quaderno-di-campagna', cta: 'Apri il Quaderno di campagna', perm: 'fitosanitario',
     steps: [
-      'In Quaderno di campagna › Registra trattamento scegli i lotti: cerca il codice (bastano le ultime cifre), l\'articolo o la serra, oppure aggiungi tutti i lotti di una serra.',
+      'In Quaderno di campagna › Registra trattamento scegli cosa hai trattato: piante in coltivazione, piante pronte per la vendita o sementi.',
+      'Scegli i lotti: cerca il codice (bastano le ultime cifre), l\'articolo o la serra, oppure aggiungi tutti i lotti di una serra.',
       'Scrivi data, avversità o motivo e chi l\'ha fatto. Se usi una ricetta, prodotti e dosi si compilano da soli.',
-      'Per ogni prodotto scrivi la dose e la quantità usata: esce da sola dal magazzino della sede dei lotti.',
-      'In «Dati per il registro» scrivi superficie trattata, ora e tempo di carenza. Puoi farlo anche dopo: in Cronologia i trattamenti con dati mancanti sono segnalati e si completano con «Completa».',
+      'Se nella scheda del prodotto hai copiato gli usi in etichetta, il programma controlla pianta, dose, interventi e carenza, e ti dice quando si può rientrare.',
+      'Per ogni prodotto scrivi la dose e la quantità usata (si può calcolare dalla dose): esce da sola dal magazzino della sede dei lotti.',
+      'In «Dati per il registro» scrivi superficie trattata (serra per serra), ora e tempo di carenza. Chi ha fatto il trattamento si sceglie dall\'elenco in Azienda e operatori, così resta anche il patentino. Puoi farlo anche dopo: in Cronologia i trattamenti con dati mancanti sono segnalati e si completano con «Completa».',
       'Sbagliato? In Cronologia premi «Storna»: il trattamento resta come stornato e il prodotto torna in giacenza.',
+    ],
+  },
+  {
+    icon: Droplets, title: 'Ho concimato, irrigato o fatto un lavoro in serra', when: 'Subito dopo, dal telefono (Attività), al posto della chat.', to: '/quaderno-di-campagna?tab=attivita', cta: 'Apri le Attività', perm: 'fitosanitario',
+    steps: [
+      'Scegli concimazione, irrigazione o operazione, poi tocca le serre. Se è uguale all\'altra volta, premi l\'attività già fatta: il modulo si compila da solo.',
+      'Scrivi concime e quantità, oppure durata o acqua usata, oppure il lavoro fatto. Un concime che manca si aggiunge lì, con «Nuovo concime».',
+      'Dopo il salvataggio puoi mandare il riepilogo su WhatsApp, se il gruppo serve ancora.',
+      'Rinvasi e talee non si riscrivono: arrivano da soli dal magazzino nel registro esportato.',
+      'Sbagliato? In Quaderno di campagna › Attività premi «Storna».',
     ],
   },
   {

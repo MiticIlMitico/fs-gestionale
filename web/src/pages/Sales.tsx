@@ -36,7 +36,7 @@ function Counter({ qty, assigned }: { qty: number; assigned: number }) {
   );
 }
 
-function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line; index: number; onChange: (l: Line) => void; onRemove: () => void; customer: string }) {
+function LineEditor({ line, index, onChange, onRemove, customer, docDate }: { docDate: string; line: Line; index: number; onChange: (l: Line) => void; onRemove: () => void; customer: string }) {
   const articles = useArticles();
   const load = async (code: string) => {
     onChange({ ...line, article_code: code, lots: null, alloc: {}, touched: false });
@@ -60,6 +60,9 @@ function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line;
     const taken = l.positions.reduce((s: number, p: any) => s + (Number(line.alloc[`${l.id}:${p.location_id}`]) || 0), 0);
     return taken > 0 && taken > l.stock - reservedForOthers(l, customer);
   });
+  // Tempo di carenza ancora in corso alla data del documento: si vende lo stesso, ma va detto
+  const waits = (l: any) => l.waiting && l.waiting.until >= docDate;
+  const waiting = (line.lots ?? []).filter((l) => waits(l) && l.positions.some((p: any) => Number(line.alloc[`${l.id}:${p.location_id}`]) > 0));
   return (
     <div className="rounded-[20px] bg-white p-3 shadow-[var(--shadow-card)]">
       <div className="flex flex-wrap items-end gap-2">
@@ -85,6 +88,7 @@ function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line;
       {eatsOthers.length > 0 && (
         <p className="mt-2 text-[12.5px] text-amber">Attenzione: dal lotto {eatsOthers.map((l) => l.code.replace(/^IT-\d{3}-/, '')).join(', ')} stai prendendo piante prenotate da un altro cliente.</p>
       )}
+      {waiting.map((l) => <p key={l.id} className="mt-2 text-[12.5px] text-amber" role="status">Attenzione: il lotto {l.code.replace(/^IT-\d{3}-/, '')} è in carenza fino al {date(l.waiting.until)} ({l.waiting.product}). Se emetti, resta annotato.</p>)}
       {line.lots && line.lots.length > 0 && (
         <>
           <p className="mt-3 text-[12px] text-ink-3">Proposta automatica: dal lotto più vecchio in poi, senza i lotti bloccati e senza toccare le prenotazioni di altri clienti. Puoi correggere i valori.</p>
@@ -98,7 +102,7 @@ function LineEditor({ line, index, onChange, onRemove, customer }: { line: Line;
                     const mine = l.reservations.filter((r: any) => customer && r.customer.trim().toLowerCase() === customer.trim().toLowerCase());
                     return (
                       <tr key={k} className={cx(l.blocked && 'text-ink-3', Number(line.alloc[k]) > 0 && 'bg-lime-soft/50')}>
-                        <Td><LotCode code={l.code} size="sm" />{l.blocked && <Badge tone="bloccato" className="ml-2">bloccato</Badge>}</Td>
+                        <Td><LotCode code={l.code} size="sm" />{l.blocked && <Badge tone="bloccato" className="ml-2">bloccato</Badge>}{waits(l) && <Badge tone="attiva" className="ml-2">carenza fino al {date(l.waiting.until)}</Badge>}</Td>
                         <Td className="num whitespace-nowrap">{date(l.birth_date)}</Td>
                         <Td className="font-mono text-[12px]">{p.code}</Td>
                         <Td className="text-right num">{n(p.qty)}</Td>
@@ -174,7 +178,7 @@ export default function Sales() {
         </div>
         <div className="mt-4 space-y-3">
           {lines.map((l, i) => (
-            <LineEditor key={i} index={i} line={l} customer={head.customer} onChange={(x) => setLines((ls) => ls.map((y, j) => (j === i ? x : y)))} onRemove={() => setLines(lines.filter((_, j) => j !== i))} />
+            <LineEditor key={i} index={i} line={l} docDate={head.date} customer={head.customer} onChange={(x) => setLines((ls) => ls.map((y, j) => (j === i ? x : y)))} onRemove={() => setLines(lines.filter((_, j) => j !== i))} />
           ))}
         </div>
         <div className="mt-3 flex items-center gap-2">

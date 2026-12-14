@@ -6,12 +6,13 @@ import { openDb, DB, one, all, insert, run } from '../db.js';
 import { seedBase } from '../seed.js';
 import { loadUser, hashPassword } from '../services/auth.js';
 import * as ops from '../services/ops.js';
-import { saveVariety, saveArticle } from '../services/master.js';
+import { saveVariety, saveArticle, saveEppoCodes, updateLocation } from '../services/master.js';
 import { saveMaterial, addPurchase } from '../services/materials.js';
-import { registerTreatment, reverseTreatment, listTreatments, completeTreatment, listProducts } from '../services/phyto.js';
+import { registerTreatment, reverseTreatment, listTreatments, completeTreatment, listProducts, treatmentChanges } from '../services/phyto.js';
 import { loadCatalog, searchCatalog, editCatalogEntry, importCatalogFile, refreshCatalog, ensureCatalog } from '../services/phytoCatalog.js';
-import { registerXlsx, registerPdf } from '../services/phytoRegister.js';
-import { catalogState, doseRate, missingRegisterData, normRegistration, parseMinistryCsv } from '../domain/phytoRegister.js';
+import { registerXlsx, registerPdf, registerCsv, registerJson } from '../services/phytoRegister.js';
+import { saveCompany, readCompany, saveOperator, listOperators } from '../services/phytoMaster.js';
+import { catalogState, ratePerSqm, suggestEppo, doseRate, missingRegisterData, normRegistration, parseMinistryCsv } from '../domain/phytoRegister.js';
 import { materialStock, nowIso, today } from '../services/core.js';
 import { User, Permission } from '../domain/permissions.js';
 
@@ -66,8 +67,17 @@ describe('Regole del registro', () => {
     expect(catalogState({ status: 'Sospeso', expires_on: '2030-01-01', revoked_on: null }, '2026-12-14')).toBe('sospeso');
   });
   it('dati mancanti: i litri di miscela non valgono come superficie', () => {
-    expect(missingRegisterData({ treated_amount: 100, treated_unit: 'L', products: [{ registration_no: '1' }], lots: [{ eppo_code: 'ABCDE' }] })).toEqual(['superficie trattata']);
-    expect(missingRegisterData({ treated_amount: 100, treated_unit: 'm²', products: [{ registration_no: '1' }], lots: [{ eppo_code: 'ABCDE' }] })).toEqual([]);
+    const full = { treated_amount: 100, treated_unit: 'm²', products: [{ registration_no: '1' }], lots: [{ eppo_code: 'ABCDE' }], areas: [{ sqm: 100 }], operator_license: 'P1' };
+    expect(missingRegisterData(full)).toEqual([]);
+    expect(missingRegisterData({ ...full, treated_unit: 'L' })).toEqual(['superficie trattata']);
+    expect(missingRegisterData({ ...full, areas: [{ sqm: 60 }, { sqm: null }] })).toEqual(['superficie per serra']);
+    expect(missingRegisterData({ ...full, products: [{ registration_no: 'DEMO-0001' }], operator_license: null })).toEqual(['n. di registrazione', 'patentino']);
+  });
+  it('dose per m² (serre permanenti) e codici EPPO proposti', () => {
+    expect(ratePerSqm({ value: 20, unit: 'L/ha' })).toEqual({ value: 2, unit: 'ml/m²' });
+    expect(ratePerSqm({ value: 2.5, unit: 'kg/ha' })).toEqual({ value: 0.25, unit: 'g/m²' });
+    expect([ratePerSqm({ value: 1, unit: 'ml/m³' }), ratePerSqm(null)]).toEqual([null, null]);
+    expect([suggestEppo('Ficus benjamina'), suggestEppo('Olea europaea L.'), suggestEppo('Pianta ignota')]).toEqual(['FIUBE', 'OLVEU', null]);
   });
 });
 
@@ -75,17 +85,17 @@ describe('Trattamenti: dati del registro', () => {
   it('si salva anche senza, poi si completa; ogni modifica resta nel registro e le giacenze non cambiano', () => {
     const p = product();
     const { id } = registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [receive().id], products: [{ material_id: p, qty: 1 }], target: 'Oidio' });
-    expect(listTreatments(db, admin, {})[0].missing).toEqual(['superficie trattata', 'codice EPPO']);
+    expect(listTreatments(db, admin, {})[0].missing).toEqual(['superficie trattata', 'codice EPPO', 'patentino']);
     completeTreatment(db, admin, id, { treated_amount: '800', treated_unit: 'm²', start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
     saveVariety(db, admin, { code: 'FICBEN', botanical_name: 'Ficus benjamina', name_it: 'Ficus', family: 'Verdi', eppo_code: 'abcde' }, false);
     const t = listTreatments(db, admin, {})[0];
-    expect(t).toMatchObject({ missing: [], treated_amount: 800, start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
+    expect(t).toMatchObject({ missing: ['patentino'], treated_amount: 800, start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
     expect(t.products[0].rate).toEqual({ value: 12.5, unit: 'L/ha' });
-    expect(all(db, "SELECT field FROM change_log WHERE table_name = 'phyto_treatments'").map((x) => x.field).sort()).toEqual(['growth_stage', 'preharvest_days', 'start_time', 'treated_amount', 'treated_unit']);
+    expect(all(db, "SELECT field FROM change_log WHERE table_name = 'phyto_treatments'").map((x) => x.field).sort()).toEqual(['area:S3', 'growth_stage', 'preharvest_days', 'start_time', 'treated_amount', 'treated_unit']);
     expect(materialStock(db, p, 'IT-001')).toBe(9);
     // Salvare di nuovo senza cambiare niente non sporca il registro
     completeTreatment(db, admin, id, { treated_amount: 800, treated_unit: 'm²', start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
-    expect(all(db, "SELECT 1 FROM change_log WHERE table_name = 'phyto_treatments'")).toHaveLength(5);
+    expect(all(db, "SELECT 1 FROM change_log WHERE table_name = 'phyto_treatments'")).toHaveLength(6);
   });
   it('rifiuta valori sbagliati, trattamenti stornati e chi non ha il permesso', () => {
     const { id } = registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [receive().id], products: [{ material_id: product(), qty: 1 }], target: 'Oidio' });
@@ -96,6 +106,96 @@ describe('Trattamenti: dati del registro', () => {
     expect(() => saveVariety(db, admin, { code: 'FICBEN', botanical_name: 'F', name_it: 'F', family: 'V', eppo_code: 'X!' }, false)).toThrow(/EPPO/);
     reverseTreatment(db, admin, id, 'errore');
     expect(() => completeTreatment(db, admin, id, { treated_amount: 5 })).toThrow(/stornato/);
+  });
+});
+
+describe('Conformità minima: azienda, operatori, serre, rettifiche', () => {
+  const daysAgo = (k: number) => new Date(Date.parse(today()) - k * 864e5).toISOString().slice(0, 10);
+  it('azienda: solo l\'amministratore, CUAA controllato, modifiche tracciate', () => {
+    expect(() => saveCompany(db, userWith(['fitosanitario'], 'op'), { name: 'X' })).toThrow();
+    expect(() => saveCompany(db, admin, { name: 'Vivaio Prova', cuaa: '123' })).toThrow(/CUAA/);
+    expect(() => saveCompany(db, admin, { name: ' ' })).toThrow(/ragione sociale/);
+    saveCompany(db, admin, { name: 'Vivaio Prova', cuaa: '01234567890' });
+    expect(readCompany(db)).toMatchObject({ name: 'Vivaio Prova', cuaa: '01234567890', caa: '' });
+    expect(all(db, "SELECT field FROM change_log WHERE table_name = 'settings' AND record_id = 'company'").map((x) => x.field).sort()).toEqual(['cuaa', 'name']);
+  });
+  it('operatori: patentino con scadenza, niente doppioni, permesso; stato del patentino', () => {
+    expect(() => saveOperator(db, admin, { name: 'Anna', license_no: 'P1' })).toThrow(/scadenza/);
+    expect(() => saveOperator(db, userWith(['vendite'], 'ven'), { name: 'Anna' })).toThrow();
+    saveOperator(db, admin, { name: 'Anna', license_no: 'P1', license_expires: daysAgo(-400) });
+    saveOperator(db, admin, { name: 'Bruno', license_no: 'P2', license_expires: daysAgo(-20) });
+    saveOperator(db, admin, { name: 'Carla', license_no: 'P3', license_expires: daysAgo(1) });
+    saveOperator(db, admin, { name: 'Dino' });
+    expect(() => saveOperator(db, admin, { name: 'anna' })).toThrow(/già/);
+    expect(listOperators(db).map((o: any) => o.license)).toEqual(['valido', 'in scadenza', 'scaduto', 'mancante']);
+  });
+  it('il trattamento tiene il patentino di quel giorno, anche dopo un rinnovo; se era scaduto lo segnala', () => {
+    const op = saveOperator(db, admin, { name: 'Anna', license_no: 'P1', license_expires: daysAgo(10) }) as number;
+    const r = registerTreatment(db, admin, { date: daysAgo(3), lot_ids: [receive().id], products: [{ material_id: product(), qty: 1 }], target: 'x', operator_id: op });
+    expect(r.warnings.join()).toMatch(/patentino di Anna era scaduto/);
+    saveOperator(db, admin, { id: op, name: 'Anna', license_no: 'P9', license_expires: daysAgo(-900) });
+    expect(listTreatments(db, admin, {})[0]).toMatchObject({ operator: 'Anna', operator_license: 'P1', alerts: ['patentino scaduto quel giorno'] });
+  });
+  it('più serre: la superficie si scrive per ognuna e il totale è la somma', () => {
+    const [a, b] = [receive('S3').id, receive('S4').id];
+    const m = product();
+    updateLocation(db, admin, loc('IT-001', 'S3'), { sqm: 100 });
+    const go = (areas_sqm: any[]) => registerTreatment(db, admin, { date: today(), lot_ids: [a, b], products: [{ material_id: m, qty: 1 }], target: 'x', treated_amount: 9, treated_unit: 'm²', areas_sqm });
+    expect(() => go([{ location_id: loc('IT-001', 'S5'), sqm: 10 }])).toThrow(/non fa parte/);
+    expect(() => go([{ location_id: loc('IT-001', 'S3'), sqm: 'abc' }])).toThrow(/maggiore di zero/);
+    const r = go([{ location_id: loc('IT-001', 'S3'), sqm: '120,5' }, { location_id: loc('IT-001', 'S4'), sqm: 79.5 }]);
+    expect(r.warnings.join()).toMatch(/S3 è di 100 m²/);
+    const t = listTreatments(db, admin, {})[0];
+    expect(t).toMatchObject({ treated_amount: 200, treated_unit: 'm²' });
+    expect(t.areas.map((x: any) => [x.code, x.sqm])).toEqual([['S3', 120.5], ['S4', 79.5]]);
+    // Solo il totale, come nei trattamenti di prima: manca il dettaglio
+    registerTreatment(db, admin, { date: today(), lot_ids: [a, b], products: [{ material_id: m, qty: 1 }], target: 'y', treated_amount: 200, treated_unit: 'm²' });
+    expect(listTreatments(db, admin, {}).find((x: any) => x.target === 'y')!.missing).toContain('superficie per serra');
+  });
+  it('aggiungere un dato è libero, cambiarlo vuole un motivo; lo storico mostra prima e dopo', () => {
+    const { id } = registerTreatment(db, admin, { date: today(), lot_ids: [receive().id], products: [{ material_id: product('12345'), qty: 1 }], target: 'x' });
+    completeTreatment(db, admin, id, { treated_amount: 100, treated_unit: 'm²' });
+    expect(() => completeTreatment(db, admin, id, { treated_amount: 150, treated_unit: 'm²' })).toThrow(/motivo della rettifica/);
+    expect(listTreatments(db, admin, {})[0].treated_amount).toBe(100);
+    completeTreatment(db, admin, id, { treated_amount: 150, treated_unit: 'm²', reason: 'Misurata male' });
+    const p = listTreatments(db, admin, {})[0].products[0].id;
+    expect(() => completeTreatment(db, admin, id, { treated_amount: 150, treated_unit: 'm²', reason: 'x', products: [{ id: p, registration_no: 'abc' }] })).toThrow(/solo cifre/);
+    completeTreatment(db, admin, id, { treated_amount: 150, treated_unit: 'm²', reason: 'Etichetta', products: [{ id: p, registration_no: '777' }] });
+    const log = treatmentChanges(db, id);
+    expect(log.find((c) => c.label === 'Quanto trattato' && c.before)).toMatchObject({ before: '100', after: '150', note: 'Misurata male' });
+    expect(log.find((c) => c.label.startsWith('N. di registrazione'))).toMatchObject({ after: '000777', note: 'Etichetta' });
+    expect(listTreatments(db, admin, {})[0]).toMatchObject({ changes: log.length, products: [{ registration_no: '000777' }] });
+  });
+  it('cambiare operatore è una rettifica; collegare la stessa persona all\'anagrafica no', () => {
+    const { id } = registerTreatment(db, admin, { date: today(), lot_ids: [receive().id], products: [{ material_id: product(), qty: 1 }], target: 'x', operator: 'Anna' });
+    const anna = saveOperator(db, admin, { name: 'Anna', license_no: 'P1', license_expires: daysAgo(-400) }) as number;
+    const bruno = saveOperator(db, admin, { name: 'Bruno', license_no: 'P2', license_expires: daysAgo(-400) }) as number;
+    completeTreatment(db, admin, id, { operator_id: anna });
+    expect(listTreatments(db, admin, {})[0]).toMatchObject({ operator: 'Anna', operator_license: 'P1' });
+    expect(() => completeTreatment(db, admin, id, { operator_id: bruno })).toThrow(/motivo/);
+    completeTreatment(db, admin, id, { operator_id: bruno, reason: 'Era Bruno' });
+    expect(listTreatments(db, admin, {})[0]).toMatchObject({ operator: 'Bruno', operator_license: 'P2' });
+    expect(treatmentChanges(db, id)).toHaveLength(2);
+  });
+  it('oltre 30 giorni: si salva, avvisa e resta segnalato; a 30 giusti no', () => {
+    const lot = receive();
+    const m = product();
+    const t = (k: number) => registerTreatment(db, admin, { date: daysAgo(k), lot_ids: [lot.id], products: [{ material_id: m, qty: 1 }], target: `g${k}` }).warnings.join();
+    expect(t(31)).toMatch(/31 giorni dopo/);
+    expect(t(30)).toBe('');
+    expect(listTreatments(db, admin, {}).map((x: any) => x.alerts)).toEqual([[], ['registrato dopo 31 giorni']]);
+  });
+  it('la scheda del prodotto cambiata dopo non riscrive il registro', () => {
+    const m = product('12345', 'IT-001', 'Nome di allora');
+    registerTreatment(db, admin, { date: today(), lot_ids: [receive().id], products: [{ material_id: m, qty: 1 }], target: 'x' });
+    run(db, "UPDATE materials SET description = 'Nome nuovo', attrs = json_set(attrs, '$.registration_no', '999') WHERE id = ?", m);
+    expect(listTreatments(db, admin, {})[0].products[0]).toMatchObject({ description: 'Nome di allora', registration_no: '12345' });
+  });
+  it('codici EPPO di più varietà insieme', () => {
+    expect(() => saveEppoCodes(db, admin, { FICBEN: 'X!' })).toThrow(/EPPO/);
+    expect(() => saveEppoCodes(db, userWith(['fitosanitario'], 'op'), { FICBEN: 'FIUBE' })).toThrow();
+    saveEppoCodes(db, admin, { FICBEN: 'fiube' });
+    expect(one(db, "SELECT eppo_code FROM varieties WHERE code = 'FICBEN'").eppo_code).toBe('FIUBE');
   });
 });
 
@@ -137,14 +237,20 @@ describe('Catalogo dei prodotti ammessi', () => {
     await expect(refreshCatalog(db, admin, (async () => new Response('<html></html>')) as any)).rejects.toThrow(/Non trovo il file/);
     expect(searchCatalog(db, admin, {}).found).toBe(3);
   });
-  it('prodotto revocato: avvisa ma registra; se quel giorno era ancora ammesso non avvisa', () => {
+  it('prodotto revocato: blocca, salvo motivo scritto; se quel giorno era ancora ammesso non serve', () => {
     load(csv(A, B));
     const p = product('777');
     const lot = receive().id;
     expect(listProducts(db, admin)[0].catalog).toMatchObject({ state: 'revocato' });
-    const t = (date: string) => registerTreatment(db, admin, { date, lot_ids: [lot], products: [{ material_id: p, qty: 1 }], target: 'x' }).warnings;
-    expect(t('2026-08-01')[0]).toMatch(/revocato/);
-    expect(t('2026-06-15')).toEqual([]);
+    const t = (date: string, override_reason?: string) => registerTreatment(db, admin, { date, lot_ids: [lot], products: [{ material_id: p, qty: 1 }], target: 'x', override_reason });
+    expect(() => t('2026-08-01')).toThrow(/risulta revocato.*scrivi il motivo/);
+    expect(() => t('2026-08-01', '  ')).toThrow(/scrivi il motivo/);
+    expect(materialStock(db, p, 'IT-001')).toBe(10); // niente scarico se è bloccato
+    t('2026-08-01', 'Smaltimento scorte');
+    t('2026-06-15', 'non serve');
+    const [late, ok] = listTreatments(db, admin, {});
+    expect(late.alerts.join()).toMatch(/motivo scritto: Smaltimento scorte/);
+    expect(ok.alerts.join()).not.toMatch(/ammesso/);
   });
   it('elenco incluso nel programma: si carica una volta sola ed è completo', () => {
     expect(ensureCatalog(db)).toBe(true);
@@ -204,9 +310,34 @@ describe('Export del registro', () => {
   it('senza date: da inizio anno a oggi; periodo vuoto o al contrario e permessi danno un messaggio', async () => {
     registerTreatment(db, admin, { date: today(), lot_ids: [receive().id], products: [{ material_id: product(), qty: 1 }], target: 'x' });
     expect((await registerXlsx(db, admin, {})).name).toBe(`quaderno-di-campagna_tutte-le-sedi_dal_${today().slice(0, 4)}-01-01_al_${today()}`);
-    await expect(registerPdf(db, admin, { from: '2020-01-01', to: '2020-12-31' })).rejects.toThrow(/Nessun trattamento/);
+    await expect(registerPdf(db, admin, { from: '2020-01-01', to: '2020-12-31' })).rejects.toThrow(/Niente di registrato/);
     await expect(registerPdf(db, admin, { from: '2026-12-31', to: '2026-01-01' })).rejects.toThrow(/dopo quella finale/);
     await expect(registerPdf(db, userWith(['vendite'], 'ven'), {})).rejects.toThrow();
+  });
+  it('CSV e JSON con azienda, patentino e superficie per serra; filtri per serra e coltura', async () => {
+    saveCompany(db, admin, { name: 'Vivaio Prova', cuaa: '01234567890' });
+    const op = saveOperator(db, admin, { name: 'Anna', license_no: 'P1', license_expires: '2030-01-31' }) as number;
+    const [a, b] = [receive('S3').id, receive('S4').id];
+    const m = product();
+    registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [a, b], products: [{ material_id: m, qty: 1.5 }], target: 'Oidio; foglie', operator_id: op, areas_sqm: [{ location_id: loc('IT-001', 'S3'), sqm: 100 }, { location_id: loc('IT-001', 'S4'), sqm: 200 }] });
+    registerTreatment(db, admin, { date: '2026-06-11', lot_ids: [b], products: [{ material_id: m, qty: 1 }], target: 'Afidi' });
+    const all6 = { from: '2026-06-01', to: '2026-06-30' };
+    const lines = registerCsv(db, admin, all6).file.toString().trim().split('\r\n');
+    expect(lines).toHaveLength(4);
+    expect(lines[1]).toContain('10/06/2026');
+    expect(lines[1]).toContain('"S3 100 m²; S4 200 m²"');
+    expect(lines[1]).toContain('"Oidio; foglie"');
+    expect(lines[1]).toContain(';P1;31/01/2030;');
+    const j = JSON.parse(registerJson(db, admin, all6).file.toString());
+    expect(j.azienda).toMatchObject({ ragione_sociale: 'Vivaio Prova', cuaa: '01234567890' });
+    expect(j.trattamenti).toHaveLength(2);
+    expect(j.trattamenti[0]).toMatchObject({ data: '2026-06-10', trattato: { valore: 300, unita: 'm²' }, operatore: { nome: 'Anna', patentino: 'P1' }, luoghi: [{ codice: 'IT-001-S3', superficie_trattata_m2: 100 }, { codice: 'IT-001-S4', superficie_trattata_m2: 200 }], prodotti: [{ quantita: 1.5, dose: { valore: 50, unita: 'L/ha' }, dose_per_m2: { valore: 5, unita: 'ml/m²' } }] });
+    const s3 = registerJson(db, admin, { ...all6, location_id: loc('IT-001', 'S3'), variety: 'FICBEN' });
+    expect(JSON.parse(s3.file.toString()).trattamenti).toHaveLength(1);
+    expect(s3.name).toContain('IT-001_S3_FICBEN');
+    expect(() => registerJson(db, admin, { ...all6, variety: 'BOH' })).toThrow(/Coltura/);
+    expect(() => registerJson(db, admin, { ...all6, site: 'IT-002', location_id: loc('IT-001', 'S3') })).toThrow(/non è in questa sede/);
+    expect((await registerPdf(db, admin, all6)).file.length).toBeGreaterThan(1000);
   });
   it('PDF valido anche con molte righe e con un trattamento su moltissimi lotti', async () => {
     const p = product();
@@ -223,6 +354,11 @@ describe('Export del registro', () => {
 });
 
 it('un database di prima si apre e conserva i trattamenti', () => {
+  registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [receive().id], products: [{ material_id: product('12345', 'IT-001', 'Vecchio prodotto'), qty: 1 }], target: 'x' });
+  run(db, 'DROP TABLE phyto_operators');
+  for (const c of ['product_name', 'registration_no', 'active_ingredient']) run(db, `ALTER TABLE phyto_treatment_products DROP COLUMN ${c}`);
+  for (const c of ['operator_id', 'operator_license', 'operator_license_expires', 'override_reason']) run(db, `ALTER TABLE phyto_treatments DROP COLUMN ${c}`);
+  run(db, 'ALTER TABLE phyto_treatment_areas DROP COLUMN sqm');
   run(db, 'DROP TABLE phyto_catalog');
   run(db, 'ALTER TABLE phyto_treatments DROP COLUMN start_time');
   run(db, 'ALTER TABLE varieties DROP COLUMN eppo_code');
@@ -232,6 +368,7 @@ it('un database di prima si apre e conserva i trattamenti', () => {
   const re = openDb(f);
   expect(one(re, 'SELECT eppo_code FROM varieties LIMIT 1')).toMatchObject({ eppo_code: null });
   expect(one(re, 'SELECT COUNT(*) c FROM phyto_catalog').c).toBe(0);
+  expect(listTreatments(re, admin, {})[0]).toMatchObject({ products: [{ description: 'Vecchio prodotto', registration_no: '12345' }], operator_license: null });
   re.close();
   for (const x of ['', '-wal', '-shm']) fs.rmSync(f + x, { force: true });
 });

@@ -56,7 +56,7 @@ export const WAREHOUSE_FIELDS: Record<string, WarehouseConfig> = {
     ],
   },
   terriccio: { unit: true, unitHint: UNIT_HINT, fields: [PACKAGE] },
-  concimi: { unit: true, unitHint: UNIT_HINT, fields: [{ ...PACKAGE, placeholder: 'es. sacco 25 kg' }] },
+  concimi: { unit: true, unitHint: UNIT_HINT, fields: [{ ...PACKAGE, placeholder: 'es. sacco 25 kg' }, { key: 'npk', label: 'Titolo NPK', type: 'text', placeholder: 'es. 20-20-20', column: 'NPK' }] },
   fitosanitari: {
     unit: true,
     // Le dosi dei trattamenti scalano la giacenza in questa unità: serve L, kg, ml o g, non la confezione

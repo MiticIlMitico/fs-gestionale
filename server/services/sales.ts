@@ -9,6 +9,7 @@ import {
   checkDate, posInt, nowIso, locationCode, getLocation, stockByLocation, logChange,
 } from './core.js';
 import { reverseOp } from './ops.js';
+import { waitingUntil } from './phytoLabel.js';
 
 /** Funzione 1 per il settore vendite: lotti disponibili per articolo */
 export function availableLots(db: DB, articleCode: string) {
@@ -19,6 +20,8 @@ export function availableLots(db: DB, articleCode: string) {
     return {
       id: l.id, code: l.code, site_code: l.site_code, blocked: !!l.blocked, birth_date: l.birth_date,
       stock, reserved, available: stock - reserved,
+      // Tempo di carenza in corso oggi: la pagina lo confronta con la data del documento
+      waiting: waitingUntil(db, l.id),
       reservations: all(db, "SELECT id, customer, qty, delivery_date FROM reservations WHERE lot_id = ? AND status = 'attiva'", l.id),
       positions: stockByLocation(db, l.id).map((p) => ({ ...p, code: locationCode(db, getLocation(db, p.location_id)) })),
     };
@@ -47,7 +50,11 @@ export function issueSale(
       doc_type: inp.doc_type === 'Fattura' ? 'Fattura' : 'DDT', number: inp.number.trim(), date, customer: inp.customer.trim(),
       status: 'emesso', created_by: user.id, created_at: nowIso(),
     });
-    const opId = createOp(db, user, { type: 'vendita', date, document: `${inp.doc_type} ${inp.number}`, customer: inp.customer.trim(), sale_doc_id: docId });
+    // In carenza si avvisa e resta scritto nell'operazione, ma non si blocca: per le piante in vaso va confermato se il limite vale
+    const waiting = [...new Set(inp.lines.flatMap((l) => (l.allocations ?? []).filter((a) => Number(a.qty) > 0).map((a) => Number(a.lot_id))))]
+      .map((id) => ({ lot: getLot(db, id), w: waitingUntil(db, id, date) })).filter((x) => x.w)
+      .map((x) => `Lotto ${x.lot.code} in carenza fino al ${csvDate(x.w!.until)} (${x.w!.product})`);
+    const opId = createOp(db, user, { type: 'vendita', date, notes: waiting.join('; ') || undefined, document: `${inp.doc_type} ${inp.number}`, customer: inp.customer.trim(), sale_doc_id: docId });
     run(db, 'UPDATE sales_docs SET op_id = ? WHERE id = ?', opId, docId);
     const lotsTouched = new Set<number>();
     inp.lines.forEach((line, i) => {
@@ -79,7 +86,7 @@ export function issueSale(
         lotsTouched.add(lot.id);
       }
     });
-    return { doc_id: docId, op_id: opId, closed_lots: refreshClosedMany(db, lotsTouched) };
+    return { doc_id: docId, op_id: opId, warnings: waiting, closed_lots: refreshClosedMany(db, lotsTouched) };
   });
 }
 

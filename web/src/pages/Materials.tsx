@@ -5,6 +5,7 @@ import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, eur, eur3, date, today } from '../lib/format';
 import { useFetch, PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, Th, Td, Loading, Empty, Modal, Badge, cx, InfoBox, Checkbox, RequiredNote } from '../components/ui';
+import { LabelCard } from './PhytoLabel';
 import { warehouseConfig, materialValue, MaterialField } from '../../../server/domain/materialFields';
 
 export default function Materials() {
@@ -271,6 +272,7 @@ export function MaterialDetail() {
         <div className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Ultimo prezzo</div><div className="num text-xl font-semibold">{eur3(m.last_price)}</div></div>
         <div className="rounded-[20px] bg-white shadow-[var(--shadow-card)] px-4 py-3"><div className="text-[12px] text-ink-3">Si riacquista in media ogni</div><div className="num text-xl font-semibold">{m.avg_repurchase_days != null ? `${m.avg_repurchase_days} giorni` : '–'}</div>{m.avg_repurchase_days != null && <div className="text-[11.5px] text-ink-3">circa {Math.round(m.avg_repurchase_days / 7)} settimane</div>}</div>
       </div>
+      {phyto && <div className="mt-4"><LabelCard materialId={m.id} editable={can('fitosanitario')} /></div>}
       <div className="mt-4 grid gap-4 lg:grid-cols-3">
         <Card title="Andamento del prezzo" className="lg:col-span-2"><PriceTrend points={m.price_trend} /></Card>
         <Card title="Quantità e spesa" pad={false}>

@@ -1,6 +1,6 @@
 import { useEffect, useState, ReactNode } from 'react';
 import { Routes, Route, Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Monitor, Sun, Home, Archive, SprayCan } from 'lucide-react';
+import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Droplets, Monitor, Sun, Home, Archive, SprayCan } from 'lucide-react';
 import { useAuth, useDestinations } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, date, ORIGIN_LABEL, REASON_LABEL, today, lotsPlants } from '../lib/format';
@@ -10,6 +10,7 @@ import GenealogyTree from '../components/GenealogyTree';
 import Cutting from '../pages/Cutting';
 import Receive from '../pages/Receive';
 import { RegisterTreatment } from '../pages/Phyto';
+import { EventForm } from '../pages/PhytoEvents';
 
 function Screen({ title, back = '/m', children }: { title: ReactNode; back?: string | null; children: ReactNode }) {
   return (
@@ -25,6 +26,7 @@ function Screen({ title, back = '/m', children }: { title: ReactNode; back?: str
 
 const ACTIONS = [
   { to: '/m/lotto?next=sposta', label: 'Sposta', hint: 'In altra serra, stessa sede', icon: MoveRight, perm: 'sposta', tone: 'bg-lime text-night' },
+  { to: '/m/attivita', label: 'Attività', hint: 'Concime, acqua, lavori', icon: Droplets, perm: 'fitosanitario', tone: 'bg-sky-soft text-sky' },
   { to: '/m/lotto?next=rinvasa', label: 'Rinvaso', hint: 'Vaso nuovo, etichetta', icon: Repeat2, perm: 'rinvasa', tone: 'bg-sky-soft text-sky' },
   { to: '/m/lotto?next=scarta', label: 'Scarto', hint: 'Moria, malattia, qualità', icon: Trash, perm: 'scarta', tone: 'bg-clay-soft text-clay' },
   { to: '/m/lotto?next=scheda', label: 'Consulta lotto', hint: 'Giacenza e storia', icon: Search, tone: 'bg-paper-2 text-ink' },
@@ -368,6 +370,7 @@ export default function MobileApp() {
         <Route path="ricevimento" element={<Screen title="Arrivo merce"><Receive /></Screen>} />
         <Route path="inventario" element={<CountScreen />} />
         <Route path="trattamento" element={can('fitosanitario') ? <Screen title="Registra trattamento"><RegisterTreatment compact /></Screen> : <Navigate to="/m" replace />} />
+        <Route path="attivita" element={can('fitosanitario') ? <Screen title="Registra attività"><EventForm compact /></Screen> : <Navigate to="/m" replace />} />
         <Route path="*" element={<Navigate to="/m" replace />} />
       </Routes>
     </div>

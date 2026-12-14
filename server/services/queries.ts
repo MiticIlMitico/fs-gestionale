@@ -1,4 +1,5 @@
 // Letture: elenchi, scheda lotto, albero genealogico, ricerca, cruscotto
+import { EVENT_KINDS } from '../domain/fieldEvents.js';
 import { DB, all, one } from '../db.js';
 import { User, can, fail, requireAdmin } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
@@ -293,7 +294,7 @@ export function operationsLog(db: DB, user: User, f: { type?: string; lot?: stri
   );
   return ops.map((o) => ({
     ...o,
-    can_reverse: can(user, 'rettifiche') && !o.reversed_by && !o.reversal_of && !o.sale_doc_id && o.type !== 'costi_indiretti' && o.type !== 'trattamento',
+    can_reverse: can(user, 'rettifiche') && !o.reversed_by && !o.reversal_of && !o.sale_doc_id && !['costi_indiretti', 'trattamento', ...Object.keys(EVENT_KINDS)].includes(o.type),
     movements: all(db, 'SELECT m.*, l.code lot_code FROM movements m JOIN lots l ON l.id = m.lot_id WHERE m.op_id = ? ORDER BY m.id', o.id).map((m) => ({ ...m, location_code: code(m.location_id) })),
   }));
 }

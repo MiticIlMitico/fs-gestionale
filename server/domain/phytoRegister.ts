@@ -125,6 +125,10 @@ export function catalogState(p: Pick<CatalogRow, 'status' | 'expires_on' | 'revo
 
 /** Unità per quanto si è trattato: superficie, volume del locale (nebulizzazioni) o litri di miscela */
 export const TREATED_UNITS = ['m²', 'm³', 'L'] as const;
+/** Per le sementi: peso o numero di semi */
+export const SEED_UNITS = ['kg', 'semi'] as const;
+export const SUBJECTS = { piante: 'Piante in coltivazione', pronte: 'Piante pronte per la vendita', sementi: 'Sementi' } as const;
+export type Subject = keyof typeof SUBJECTS;
 
 /** Dose per ettaro (o per m³), calcolata da quantità usata e superficie. null se le unità non lo permettono. */
 export function doseRate(qty: number, unit: string, amount: number | null, amountUnit: string | null): { value: number; unit: string } | null {
@@ -139,6 +143,22 @@ export function doseRate(qty: number, unit: string, amount: number | null, amoun
   return null;
 }
 
+/** La stessa dose per m²: per le serre permanenti il registro europeo usa i m², non gli ettari */
+export const ratePerSqm = (r: { value: number; unit: string } | null) =>
+  r && r.unit.endsWith('/ha') ? { value: Math.round(r.value * 100) / 1000, unit: r.unit.startsWith('L') ? 'ml/m²' : 'g/m²' } : null;
+
+/** Giorni entro cui un trattamento va scritto nel registro */
+export const REGISTER_DAYS = 30;
+export const daysBetween = (from: string, to: string) => Math.round((Date.parse(to.slice(0, 10)) - Date.parse(from.slice(0, 10))) / 864e5);
+
+/** Codici EPPO controllati uno per uno su gd.eppo.int: si propongono, l'utente conferma */
+const KNOWN_EPPO: Record<string, string> = {
+  'ficus benjamina': 'FIUBE', 'ficus elastica': 'FIUEL', 'olea europaea': 'OLVEU', 'laurus nobilis': 'LURNO', 'rosmarinus officinalis': 'RMSOF', 'salvia rosmarinus': 'RMSOF',
+  'lavandula angustifolia': 'LAVAN', 'citrus limon': 'CIDLI', 'bougainvillea glabra': 'BOUGL', 'trachelospermum jasminoides': 'TCHJA', 'hedera helix': 'HEEHE',
+  'myrtus communis': 'MYVCO', 'salvia officinalis': 'SALOF',
+};
+export const suggestEppo = (botanical: string): string | null => KNOWN_EPPO[botanical.trim().toLowerCase().split(/\s+/).slice(0, 2).join(' ')] ?? null;
+
 export const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 /** Codice EPPO della coltura: 5 o 6 lettere maiuscole o cifre (es. quelli delle specie ne hanno 5) */
 export const EPPO_RE = /^[0-9A-Z]{5,6}$/;
@@ -148,10 +168,16 @@ export function missingRegisterData(t: {
   treated_amount: number | null; treated_unit: string | null;
   products: { registration_no?: string | null }[];
   lots: { eppo_code?: string | null }[];
+  areas: { sqm?: number | null }[];
+  operator_license?: string | null;
+  subject?: string;
 }): string[] {
   const out: string[] = [];
-  if (t.products.some((p) => !p.registration_no)) out.push('n. di registrazione');
-  if (t.treated_amount == null || t.treated_unit === 'L') out.push('superficie trattata');
+  if (t.products.some((p) => !normRegistration(p.registration_no))) out.push('n. di registrazione');
+  if (t.subject === 'sementi') { if (t.treated_amount == null) out.push('quantità di semi'); }
+  else if (t.treated_amount == null || t.treated_unit === 'L') out.push('superficie trattata');
+  else if (t.treated_unit === 'm²' && t.areas.length > 1 && t.areas.some((a) => a.sqm == null)) out.push('superficie per serra');
   if (t.lots.some((l) => !l.eppo_code)) out.push('codice EPPO');
+  if (!t.operator_license) out.push('patentino');
   return out;
 }

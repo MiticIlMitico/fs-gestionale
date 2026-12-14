@@ -14,6 +14,10 @@ import * as ind from './services/indirect.js';
 import * as phyto from './services/phyto.js';
 import * as catalog from './services/phytoCatalog.js';
 import * as register from './services/phytoRegister.js';
+import * as label from './services/phytoLabel.js';
+import * as events from './services/fieldEvents.js';
+import * as phytoMaster from './services/phytoMaster.js';
+import { suggestEppo } from './domain/phytoRegister.js';
 import { SCRAP_REASONS } from './services/ops.js';
 
 type Req = Request & { user: User; token: string };
@@ -160,13 +164,30 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.post('/phyto/recipes', wrap((req) => ({ id: phyto.saveRecipe(db, req.user, req.body) })));
   r.put('/phyto/recipes/:id', wrap((req) => ({ id: phyto.saveRecipe(db, req.user, { ...req.body, id: id(req) }) })));
   r.get('/phyto/treatments', wrap((req) => phyto.listTreatments(db, req.user, req.query as any)));
+  r.post('/phyto/check', wrap((req) => phyto.previewTreatment(db, req.user, req.body)));
+  r.get('/phyto/products/:id/label', wrap((req) => (requirePerm(req.user, 'fitosanitario'), label.labelUses(db, id(req)))));
+  r.post('/phyto/products/:id/label', wrap((req) => ({ id: label.saveLabelUse(db, req.user, { ...req.body, material_id: id(req) }) })));
+  r.get('/phyto/events', wrap((req) => events.listEvents(db, req.user, req.query as any)));
+  r.post('/phyto/events', wrap((req) => events.registerEvent(db, req.user, req.body)));
+  r.post('/phyto/events/:id/reverse', wrap((req) => events.reverseEvent(db, req.user, id(req), req.body.reason)));
   r.post('/phyto/treatments', wrap((req) => phyto.registerTreatment(db, req.user, req.body)));
   r.post('/phyto/treatments/:id/reverse', wrap((req) => phyto.reverseTreatment(db, req.user, id(req), req.body.reason)));
   r.patch('/phyto/treatments/:id', wrap((req) => phyto.completeTreatment(db, req.user, id(req), req.body)));
-  // Registro dei trattamenti in Excel e PDF
+  r.get('/phyto/treatments/:id/changes', wrap((req) => (requirePerm(req.user, 'fitosanitario'), phyto.treatmentChanges(db, id(req)))));
+  // Anagrafica del registro: azienda, operatori, codici EPPO proposti
+  r.get('/phyto/company', wrap((req) => (requirePerm(req.user, 'fitosanitario'), phytoMaster.readCompany(db))));
+  r.put('/phyto/company', wrap((req) => phytoMaster.saveCompany(db, req.user, req.body)));
+  r.get('/phyto/operators', wrap((req) => (requirePerm(req.user, 'fitosanitario'), phytoMaster.listOperators(db))));
+  r.post('/phyto/operators', wrap((req) => ({ id: phytoMaster.saveOperator(db, req.user, { ...req.body, id: null }) })));
+  r.put('/phyto/operators/:id', wrap((req) => ({ id: phytoMaster.saveOperator(db, req.user, { ...req.body, id: id(req) }) })));
+  r.get('/phyto/eppo', wrap((req) => (requirePerm(req.user, 'fitosanitario'), all(db, 'SELECT code, botanical_name, eppo_code FROM varieties ORDER BY botanical_name').map((v) => ({ ...v, suggested: suggestEppo(v.botanical_name) })))));
+  r.put('/phyto/eppo', wrap((req) => master.saveEppoCodes(db, req.user, req.body.codes ?? {})));
+  // Registro dei trattamenti in Excel, PDF, CSV e JSON
   for (const [ext, type, make] of [
     ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', register.registerXlsx],
     ['pdf', 'application/pdf', register.registerPdf],
+    ['csv', 'text/csv; charset=utf-8', register.registerCsv],
+    ['json', 'application/json; charset=utf-8', register.registerJson],
   ] as const)
     r.get(`/phyto/register.${ext}`, wrap(async (req, res) => {
       const { file, name } = await make(db, req.user, req.query as any);
@@ -184,6 +205,7 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.post('/phyto/plans/:id/cancel', wrap((req) => phyto.cancelPlan(db, req.user, id(req))));
   r.get('/phyto/plans/:id/prefill', wrap((req) => phyto.planPrefill(db, req.user, id(req))));
   // Scheda lotto: sola lettura per chi vede il lotto
+  r.get('/lots/:id/events', wrap((req) => events.lotEvents(db, id(req))));
   r.get('/lots/:id/treatments', wrap((req) => phyto.lotTreatments(db, id(req))));
 
   // ---- Costi (§5.4)

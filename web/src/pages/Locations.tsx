@@ -24,7 +24,7 @@ export default function Locations() {
       const m = modal;
       if (m.kind === 'site') await api('/sites', { body: { code: m.code, name: m.name } });
       else if (m.kind === 'rename-site') await api(`/sites/${m.code}`, { method: 'PATCH', body: { name: m.name } });
-      else if (m.id) await api(`/locations/${m.id}`, { method: 'PATCH', body: { code: m.code, name: m.name, sqm: m.sqm === '' ? null : Number(m.sqm) } });
+      else if (m.id) await api(`/locations/${m.id}`, { method: 'PATCH', body: { code: m.code, name: m.name, sqm: m.sqm === '' ? null : Number(m.sqm), ...(m.kind === 'area' ? { cadastral_ref: m.cadastral_ref ?? '', pcg_ref: m.pcg_ref ?? '' } : {}) } });
       else await api('/locations', { body: { site_code: m.site_code, parent_id: m.parent_id ?? null, code: m.code, type: m.type, name: m.name, sqm: m.sqm ? Number(m.sqm) : null } });
       after('Salvato');
     });
@@ -37,7 +37,7 @@ export default function Locations() {
         title="Sedi e serre"
         sub="Dove stanno le piante: sede, serra (S) o terrazza (T) e, se serve, settore."
         help={<ul>
-          <li>Le aree si ordinano per numero (S2 prima di S10). I <b>metri quadri</b> servono se ripartite i costi per superficie.</li>
+          <li>Le aree si ordinano per numero (S2 prima di S10). I <b>metri quadri</b> servono per il Quaderno di campagna e se ripartite i costi per superficie.</li>
           <li>I <b>settori</b> (bancali, file, campate) sono facoltativi: se un'area ha settori, le piante vanno messe in un settore.</li>
           <li>Un'area dismessa si <b>archivia</b> (solo se è vuota): non si cancella mai.</li>
         </ul>}
@@ -99,7 +99,11 @@ export default function Locations() {
             {modal.kind !== 'rename-site' && <Field label="Codice" hint={modal.kind === 'site' ? 'Formato IT-001 (obbligatorio per legge)' : modal.kind === 'sector' ? 'es. B12' : 'S = serra, T = terrazza: es. S13'}><Input className="font-mono uppercase" value={modal.code} onChange={(e) => setModal({ ...modal, code: e.target.value.toUpperCase() })} /></Field>}
             <Field label="Nome (facoltativo)"><Input value={modal.name ?? ''} onChange={(e) => setModal({ ...modal, name: e.target.value })} /></Field>
             {modal.kind === 'area' && !modal.id && <Field label="Tipo"><Select value={modal.type} onChange={(e) => setModal({ ...modal, type: e.target.value })}><option value="serra">Serra</option><option value="terrazza">Terrazza</option></Select></Field>}
-            {modal.kind === 'area' && <Field label="Superficie (m²)" hint="Per la futura ripartizione per metro quadro"><Input type="number" value={modal.sqm} onChange={(e) => setModal({ ...modal, sqm: e.target.value })} /></Field>}
+            {modal.kind === 'area' && <Field label="Superficie (m²)" hint="Per il Quaderno di campagna e i costi"><Input type="number" value={modal.sqm} onChange={(e) => setModal({ ...modal, sqm: e.target.value })} /></Field>}
+            {modal.kind === 'area' && modal.id && <>
+              <Field label="Riferimento catastale" hint="Facoltativo: foglio e particella"><Input value={modal.cadastral_ref ?? ''} onChange={(e) => setModal({ ...modal, cadastral_ref: e.target.value })} /></Field>
+              <Field label="Riferimento PCG" hint="Facoltativo: codice nel Piano Colturale Grafico"><Input value={modal.pcg_ref ?? ''} onChange={(e) => setModal({ ...modal, pcg_ref: e.target.value })} /></Field>
+            </>}
             <div className="col-span-2"><ErrorBox>{error}</ErrorBox></div>
           </div>
         </Modal>
