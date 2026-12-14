@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { openDb, one } from './db.js';
 import { createApp } from './app.js';
 import { seedBase, seedDemo } from './seed.js';
+import { ensureCatalog } from './services/phytoCatalog.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dbFile = process.env.DB_FILE ?? path.join(root, 'data/gestionale.db');
@@ -13,6 +14,7 @@ if (fresh && process.env.NO_DEMO !== '1') {
   seedDemo(db);
   console.log('Creati i dati dimostrativi');
 }
+if (ensureCatalog(db)) console.log('Caricato l\'elenco dei prodotti fitosanitari');
 
 const app = createApp(db, {
   uploadsDir: path.join(root, 'data/uploads'),

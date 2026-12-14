@@ -103,7 +103,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/vendite', label: 'Vendite', hint: 'Scarica dal magazzino le piante vendute', icon: Receipt, perm: 'vendite' },
       { to: '/documenti-vendita', label: 'Documenti di vendita', hint: 'DDT e fatture emessi: filtri, export per il commercialista, DDT in fattura differita', icon: FileText, perm: 'vendite' },
       { to: '/inventario', label: 'Inventario', hint: 'Inserisci i conteggi fatti in serra', icon: ClipboardCheck, perm: 'rettifiche' },
-      { to: '/fitosanitario', label: 'Fitosanitario', hint: 'Trattamenti sui lotti, prodotti, ricette e programmazione', icon: SprayCan, perm: 'fitosanitario' },
+      { to: '/quaderno-di-campagna', label: 'Quaderno di campagna', hint: 'Trattamenti sui lotti, prodotti ammessi, ricette, programmazione ed export', icon: SprayCan, perm: 'fitosanitario' },
       { to: '/movimenti', label: 'Storico', hint: 'Tutte le operazioni registrate, con chi e quando', icon: History },
     ],
   },
@@ -303,10 +303,11 @@ function Routed() {
               <Route path="/materiali/m/:id" element={<MaterialDetail />} />
               <Route path="/materiali/:code" element={<MaterialWarehouse />} />
               <Route path="/costi" element={<Guard perm="vedi_costi"><Costs /></Guard>} />
-              <Route path="/fitosanitario" element={<Guard perm="fitosanitario"><Phyto /></Guard>} />
-              <Route path="/fitosanitario/prodotti/:id" element={<Guard perm="fitosanitario"><MaterialDetail /></Guard>} />
+              <Route path="/quaderno-di-campagna" element={<Guard perm="fitosanitario"><Phyto /></Guard>} />
+              <Route path="/quaderno-di-campagna/prodotti/:id" element={<Guard perm="fitosanitario"><MaterialDetail /></Guard>} />
               <Route path="/utenti" element={<Guard admin><UsersPage /></Guard>} />
               <Route path="/guida" element={<Guide />} />
+              <Route path="/fitosanitario/*" element={<OldPhytoLink />} />
               <Route path="*" element={<Navigate to="/" />} />
             </Routes>
           </Shell>
@@ -314,6 +315,12 @@ function Routed() {
       />
     </Routes>
   );
+}
+
+/** La sezione si chiamava «Fitosanitario»: i vecchi indirizzi salvati continuano a funzionare */
+function OldPhytoLink() {
+  const l = useLocation();
+  return <Navigate to={l.pathname.replace('/fitosanitario', '/quaderno-di-campagna') + l.search} replace />;
 }
 
 export default function App() {

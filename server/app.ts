@@ -12,6 +12,8 @@ import * as sales from './services/sales.js';
 import * as mat from './services/materials.js';
 import * as ind from './services/indirect.js';
 import * as phyto from './services/phyto.js';
+import * as catalog from './services/phytoCatalog.js';
+import * as register from './services/phytoRegister.js';
 import { SCRAP_REASONS } from './services/ops.js';
 
 type Req = Request & { user: User; token: string };
@@ -151,7 +153,7 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.post('/material-purchases', wrap((req) => ({ id: mat.addPurchase(db, req.user, req.body) })));
   r.post('/material-purchases/:id/distribute', wrap((req) => mat.distributePurchase(db, req.user, id(req), req.body)));
 
-  // ---- Fitosanitario (Fase 4 §6.1): ogni servizio verifica il permesso «fitosanitario»
+  // ---- Quaderno di campagna (Fase 4 §6.1): ogni servizio verifica il permesso «fitosanitario»
   r.get('/phyto/lots', wrap((req) => phyto.treatableLots(db, req.user)));
   r.get('/phyto/products', wrap((req) => phyto.listProducts(db, req.user)));
   r.get('/phyto/recipes', wrap((req) => phyto.listRecipes(db, req.user)));
@@ -160,6 +162,23 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
   r.get('/phyto/treatments', wrap((req) => phyto.listTreatments(db, req.user, req.query as any)));
   r.post('/phyto/treatments', wrap((req) => phyto.registerTreatment(db, req.user, req.body)));
   r.post('/phyto/treatments/:id/reverse', wrap((req) => phyto.reverseTreatment(db, req.user, id(req), req.body.reason)));
+  r.patch('/phyto/treatments/:id', wrap((req) => phyto.completeTreatment(db, req.user, id(req), req.body)));
+  // Registro dei trattamenti in Excel e PDF
+  for (const [ext, type, make] of [
+    ['xlsx', 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', register.registerXlsx],
+    ['pdf', 'application/pdf', register.registerPdf],
+  ] as const)
+    r.get(`/phyto/register.${ext}`, wrap(async (req, res) => {
+      const { file, name } = await make(db, req.user, req.query as any);
+      res.setHeader('Content-Type', type);
+      res.setHeader('Content-Disposition', `attachment; filename="${name}.${ext}"`);
+      res.send(file);
+    }));
+  // Catalogo dei prodotti ammessi (elenco del Ministero della Salute)
+  r.get('/phyto/catalog', wrap((req) => catalog.searchCatalog(db, req.user, req.query as any)));
+  r.put('/phyto/catalog/:reg', wrap((req) => catalog.editCatalogEntry(db, req.user, String(req.params.reg), req.body)));
+  r.post('/phyto/catalog/refresh', wrap((req) => catalog.refreshCatalog(db, req.user)));
+  r.post('/phyto/catalog/import', wrap((req) => catalog.importCatalogFile(db, req.user, req.body)));
   r.get('/phyto/plans', wrap((req) => phyto.listPlans(db, req.user, req.query as any)));
   r.post('/phyto/plans', wrap((req) => ({ id: phyto.savePlan(db, req.user, req.body) })));
   r.post('/phyto/plans/:id/cancel', wrap((req) => phyto.cancelPlan(db, req.user, id(req))));

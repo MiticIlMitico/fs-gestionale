@@ -47,6 +47,7 @@ export function VarietyForm({ initial, onClose, onSaved, quick, prefill }: { ini
           <Field label="Temperatura minima (°C)"><Input type="number" value={f.min_temp ?? ''} onChange={(e) => set('min_temp', e.target.value)} /></Field>
           <Field label="Esposizione"><Select value={f.exposure ?? ''} onChange={(e) => set('exposure', e.target.value)}><option value="">–</option><option value="sole">Sole</option><option value="mezz'ombra">Mezz'ombra</option><option value="ombra">Ombra</option></Select></Field>
           <Field label="Coltivazione"><Select value={f.environment ?? ''} onChange={(e) => set('environment', e.target.value)}><option value="">–</option><option value="serra">Serra</option><option value="esterno">Esterno</option></Select></Field>
+          <Field label="Codice EPPO" hint={<>Codice europeo della specie, per il Quaderno di campagna. Si cerca su <a href="https://gd.eppo.int" target="_blank" rel="noreferrer" className="underline">gd.eppo.int</a></>}><Input maxLength={6} className="font-mono uppercase" value={f.eppo_code ?? ''} onChange={(e) => set('eppo_code', e.target.value.toUpperCase())} /></Field>
           <Field label="Note colturali" className="col-span-2"><Textarea value={f.notes ?? ''} onChange={(e) => set('notes', e.target.value)} placeholder="Es. teme i ristagni, potare a marzo…" /></Field>
           <div className="col-span-2">
             <div className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Foto della varietà</div>

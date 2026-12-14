@@ -31,7 +31,7 @@ const ACTIONS = [
   { to: '/m/talea', label: 'Nuove talee', hint: 'Messa a radicare', icon: Sprout, perm: 'carico', tone: 'bg-leaf-soft text-leaf-2' },
   { to: '/m/ricevimento', label: 'Arrivo merce', hint: 'DDT del fornitore', icon: PackagePlus, perm: 'carico', tone: 'bg-amber-soft text-amber' },
   { to: '/m/inventario', label: 'Inventario', hint: 'Pezzi contati', icon: ClipboardCheck, perm: 'rettifiche', tone: 'bg-paper-2 text-ink' },
-  { to: '/m/trattamento', label: 'Trattamento', hint: 'Fitosanitario sui lotti', icon: SprayCan, perm: 'fitosanitario', tone: 'bg-leaf-soft text-leaf-2' },
+  { to: '/m/trattamento', label: 'Trattamento', hint: 'Quaderno di campagna', icon: SprayCan, perm: 'fitosanitario', tone: 'bg-leaf-soft text-leaf-2' },
 ];
 
 function HomeScreen() {

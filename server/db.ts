@@ -202,6 +202,24 @@ function migrate(db: DB) {
   migrateMonthlyCosts(db);
   migratePhyto(db);
   migrateSalesRegister(db);
+  migrateFieldRegister(db);
+}
+
+/**
+ * Quaderno di campagna: dati del registro europeo dei trattamenti (Reg. UE 2023/564), tutti facoltativi,
+ * e catalogo dei prodotti ammessi (elenco del Ministero della Salute).
+ * `edited` elenca i campi corretti a mano: un aggiornamento dell'elenco non li sovrascrive.
+ */
+function migrateFieldRegister(db: DB) {
+  addColumn(db, 'phyto_treatments', 'start_time', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'growth_stage', 'TEXT');
+  addColumn(db, 'varieties', 'eppo_code', 'TEXT');
+  db.exec(`CREATE TABLE IF NOT EXISTS phyto_catalog (
+    registration_no TEXT PRIMARY KEY, name TEXT NOT NULL, holder TEXT, category TEXT, formulation TEXT,
+    active_substances TEXT, content TEXT, parallel_import INTEGER NOT NULL DEFAULT 0, status TEXT NOT NULL,
+    registered_on TEXT, expires_on TEXT, revoked_on TEXT, revoke_reason TEXT,
+    notes TEXT, edited TEXT NOT NULL DEFAULT '[]'
+  );`);
 }
 
 /**

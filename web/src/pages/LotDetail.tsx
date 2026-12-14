@@ -82,7 +82,7 @@ export default function LotDetail() {
   const { can, user } = useAuth();
   const toast = useToast();
   const { data: lot, loading, error, reload } = useFetch<any>(`/lots/${id}`);
-  // «Dividi prima il lotto» (Fitosanitario, D2): /lotti/:id?azione=dividi apre il rinvaso nello stesso articolo
+  // «Dividi prima il lotto» (Quaderno di campagna, D2): /lotti/:id?azione=dividi apre il rinvaso nello stesso articolo
   const [modal, setModal] = useState<any>(() => (params.get('azione') === 'dividi' ? { t: 'split' } : null));
   const [note, setNote] = useState('');
   const [res, setRes] = useState({ customer: '', qty: '', delivery_date: '' });

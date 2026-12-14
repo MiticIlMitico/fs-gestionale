@@ -1,19 +1,20 @@
-// Reparto Fitosanitario (prima versione, Fase 4 §6.1).
+// Quaderno di campagna: trattamenti fitosanitari (Fase 4 §6.1). Negli identificativi interni resta «phyto»/«fitosanitario».
 // - Un trattamento vale per l'intero lotto (D2): per trattarne una parte prima si divide il lotto.
 // - I prodotti sono i materiali del magazzino «fitosanitari» (sezione 'fitosanitario'): giacenza vera per sede,
 //   ogni trattamento la scarica con un movimento materiali; lo storno la ripristina con il movimento opposto.
 // - I trattamenti NON entrano nel costo del lotto e i lotti figli NON li ereditano (si leggono risalendo la genealogia).
-// - Campi normativi (n. registrazione, tempo di carenza, superficie/volume): solo facoltativi finché non arrivano le direttive.
+// - Dati del registro europeo (n. registrazione, ora, superficie, fase BBCH, codice EPPO): facoltativi, ma ogni trattamento
+//   dice quali mancano (`missing`) e si possono completare dopo: ogni modifica resta in change_log.
 import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, fail } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
 import { shortLotCode, naturalCompare } from '../domain/codes.js';
-import { checkDate, nowIso, today, createOp, stockOf, stockByLocation, lotStatus, materialStock, lastPrice } from './core.js';
+import { TREATED_UNITS, TIME_RE, catalogState, doseRate, missingRegisterData, normRegistration } from '../domain/phytoRegister.js';
+import { logChange, checkDate, nowIso, today, createOp, stockOf, stockByLocation, lotStatus, materialStock, lastPrice } from './core.js';
 
 export const PHYTO_WAREHOUSE = 'fitosanitari';
 export const PHYTO_SECTION = 'fitosanitario';
-/** Unità per la superficie o il volume trattato (facoltativo) */
-export const TREATED_UNITS = ['m²', 'L'] as const;
+export { TREATED_UNITS };
 
 const num = (v: any) => (v == null || v === '' ? null : Number(String(v).replace(',', '.')));
 const text = (v: any) => (v == null ? '' : String(v).trim());
@@ -39,6 +40,13 @@ function phytoProduct(db: DB, materialId: number) {
   const m = one(db, 'SELECT m.*, w.section FROM materials m JOIN material_warehouses w ON w.code = m.warehouse_code WHERE m.id = ?', materialId);
   if (!m || m.section !== PHYTO_SECTION) fail('Prodotto fitosanitario non trovato');
   return m;
+}
+
+/** Dati e stato di un prodotto nel catalogo del Ministero, cercato per numero di registrazione. null se non c'è. */
+export function catalogInfo(db: DB, registrationNo: unknown, at = today()) {
+  const reg = normRegistration(registrationNo);
+  const c = reg && one(db, 'SELECT * FROM phyto_catalog WHERE registration_no = ?', reg);
+  return c ? { registration_no: c.registration_no, name: c.name, expires_on: c.expires_on, revoked_on: c.revoked_on, state: catalogState(c as any, at, today()) } : null;
 }
 
 // ------------------------------------------------------------------ Lotti trattabili
@@ -70,6 +78,7 @@ export function listProducts(db: DB, user: User) {
   return all(db, 'SELECT * FROM materials WHERE warehouse_code = ? ORDER BY archived, description', PHYTO_WAREHOUSE).map((m) => ({
     ...m,
     attrs: JSON.parse(m.attrs || '{}'),
+    catalog: catalogInfo(db, JSON.parse(m.attrs || '{}').registration_no),
     stock: Object.fromEntries(sites.map((s) => [s.code, round2(materialStock(db, m.id, s.code))])),
     last_price: lastPrice(db, m.id),
     last_purchase: one(db, 'SELECT date FROM material_purchases WHERE material_id = ? ORDER BY date DESC LIMIT 1', m.id)?.date ?? null,
@@ -93,7 +102,7 @@ function normItems(db: DB, items: ItemIn[] | undefined, qtyRequired: boolean) {
     const q = num(i.qty);
     if (q == null && qtyRequired) fail(`Scrivi la quantità usata di «${m.description}» (in ${m.unit})`);
     if (q != null && !(Number.isFinite(q) && q > 0)) fail(`Quantità di «${m.description}»: scrivi un numero maggiore di zero`);
-    return { material_id: m.id, description: m.description, unit: m.unit, archived: m.archived, dose: text(i.dose) || null, qty: q };
+    return { material_id: m.id, description: m.description, unit: m.unit, archived: m.archived, registration_no: JSON.parse(m.attrs || '{}').registration_no, dose: text(i.dose) || null, qty: q };
   });
 }
 
@@ -142,7 +151,26 @@ export interface TreatmentIn {
   preharvest_days?: number | string | null;
   treated_amount?: number | string | null;
   treated_unit?: string | null;
+  start_time?: string | null;
+  growth_stage?: string | null;
   plan_id?: number | null;
+}
+
+type RegisterIn = Pick<TreatmentIn, 'preharvest_days' | 'treated_amount' | 'treated_unit' | 'start_time' | 'growth_stage'>;
+
+/** Controlla i dati del registro (tutti facoltativi) */
+function registerData(inp: RegisterIn) {
+  const preharvest = num(inp.preharvest_days);
+  if (preharvest != null && !(Number.isInteger(preharvest) && preharvest >= 0)) fail('Tempo di carenza: scrivi un numero intero di giorni (0 o più)');
+  const treated = num(inp.treated_amount);
+  if (treated != null && !(Number.isFinite(treated) && treated > 0)) fail('Superficie o volume trattato: scrivi un numero maggiore di zero');
+  const unit = treated != null ? text(inp.treated_unit) || 'm²' : null;
+  if (unit && !(TREATED_UNITS as readonly string[]).includes(unit)) fail('Unità della superficie o del volume non valida');
+  const time = text(inp.start_time) || null;
+  if (time && !TIME_RE.test(time)) fail('Ora di inizio: scrivi ore e minuti, es. 07:30');
+  const stage = text(inp.growth_stage) || null;
+  if (stage && !/^\d{1,2}$/.test(stage)) fail('Fase di sviluppo BBCH: un numero da 0 a 99');
+  return { preharvest_days: preharvest, treated_amount: treated, treated_unit: unit, start_time: time, growth_stage: stage };
 }
 
 /** Registra un trattamento eseguito: scarica in automatico i prodotti dalla sede dei lotti. Nessun costo sul lotto. */
@@ -154,12 +182,7 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
   if (!target) fail('Scrivi l\'avversità o il motivo del trattamento');
   const ids = [...new Set((inp.lot_ids ?? []).map(Number).filter(Boolean))];
   if (!ids.length) fail('Scegli almeno un lotto');
-  const preharvest = num(inp.preharvest_days);
-  if (preharvest != null && !(Number.isInteger(preharvest) && preharvest >= 0)) fail('Tempo di carenza: scrivi un numero intero di giorni (0 o più)');
-  const treated = num(inp.treated_amount);
-  if (treated != null && !(Number.isFinite(treated) && treated > 0)) fail('Superficie o volume trattato: scrivi un numero maggiore di zero');
-  const unit = treated != null ? text(inp.treated_unit) || 'm²' : null;
-  if (unit && !(TREATED_UNITS as readonly string[]).includes(unit)) fail('Unità della superficie o del volume non valida');
+  const reg = registerData(inp);
 
   return tx(db, () => {
     const lots = ids.map((id) => {
@@ -188,7 +211,7 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
     const opId = createOp(db, user, { type: 'trattamento', date, operator: text(inp.operator) || user.full_name, notes: target });
     const id = insert(db, 'phyto_treatments', {
       op_id: opId, date, site_code: site, target, recipe_id: recipeId, plan_id: plan?.id ?? null,
-      preharvest_days: preharvest, treated_amount: treated, treated_unit: unit, notes: text(inp.notes) || null,
+      ...reg, notes: text(inp.notes) || null,
       created_by: user.id, created_at: nowIso(),
     });
     const areas = new Map<number, string>();
@@ -205,6 +228,9 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
       insert(db, 'material_movements', { material_id: p.material_id, site_code: site, qty: -(p.qty as number), causale: 'trattamento', op_id: opId, date, user_id: user.id, notes: target });
       const left = round2(materialStock(db, p.material_id, site));
       if (left < 0) warnings.push(`«${p.description}» a ${site} è sotto zero (${String(left).replace('.', ',')} ${p.unit}): registra l'acquisto mancante o correggi la giacenza.`);
+      // Non si blocca: dopo una revoca può esserci un periodo per finire le scorte
+      const cat = catalogInfo(db, p.registration_no, date);
+      if (cat && cat.state !== 'ammesso') warnings.push(`«${p.description}» (reg. ${cat.registration_no}) risulta ${cat.state} nell'elenco del Ministero: controlla se puoi ancora usarlo.`);
     }
     if (plan) run(db, "UPDATE phyto_plans SET status = 'eseguito', treatment_id = ? WHERE id = ?", id, plan.id);
     return { id, op_id: opId, warnings };
@@ -230,6 +256,26 @@ export function reverseTreatment(db: DB, user: User, treatmentId: number, reason
   });
 }
 
+/**
+ * Completa o corregge i soli dati del registro di un trattamento già registrato (superficie, ora, fase, carenza).
+ * Lotti, prodotti e quantità non si toccano: per quelli c'è lo storno. Ogni modifica resta in change_log.
+ */
+export function completeTreatment(db: DB, user: User, id: number, inp: RegisterIn) {
+  requirePerm(user, 'fitosanitario');
+  const reg: Record<string, any> = registerData(inp);
+  return tx(db, () => {
+    const t = one(db, 'SELECT t.*, o.reversed_by FROM phyto_treatments t JOIN operations o ON o.id = t.op_id WHERE t.id = ?', id);
+    if (!t) fail('Trattamento non trovato', 404);
+    if (t.reversed_by) fail('Il trattamento è stornato: i suoi dati non si cambiano più');
+    for (const k of Object.keys(reg)) {
+      if (String(t[k] ?? '') === String(reg[k] ?? '')) continue;
+      run(db, `UPDATE phyto_treatments SET ${k} = ? WHERE id = ?`, reg[k], id);
+      logChange(db, user, 'phyto_treatments', id, k, t[k], reg[k], 'Dati del registro');
+    }
+    return { id };
+  });
+}
+
 const TREATMENT_SELECT = `SELECT t.*, o.operator, o.reversed_by, o.recorded_at, u.full_name user_name, r.name recipe_name,
     ro.date reversed_date, ro.notes reversed_reason, ru.full_name reversed_user
   FROM phyto_treatments t JOIN operations o ON o.id = t.op_id LEFT JOIN users u ON u.id = t.created_by
@@ -237,19 +283,32 @@ const TREATMENT_SELECT = `SELECT t.*, o.operator, o.reversed_by, o.recorded_at, 
   LEFT JOIN operations ro ON ro.id = o.reversed_by LEFT JOIN users ru ON ru.id = ro.user_id`;
 
 function decorate(db: DB, t: any) {
+  const lots: any[] = all(
+    db,
+    `SELECT tl.lot_id, tl.pcs, tl.areas, l.code, l.article_code, v.botanical_name, v.eppo_code
+       FROM phyto_treatment_lots tl JOIN lots l ON l.id = tl.lot_id JOIN articles a ON a.code = l.article_code JOIN varieties v ON v.code = a.variety_code
+      WHERE tl.treatment_id = ? ORDER BY l.code`,
+    t.id,
+  ).map((l) => ({ ...l, short_code: shortLotCode(l.code) }));
+  const products: any[] = all(db, 'SELECT tp.*, m.description, m.unit, m.attrs FROM phyto_treatment_products tp JOIN materials m ON m.id = tp.material_id WHERE tp.treatment_id = ? ORDER BY tp.id', t.id)
+    .map(({ attrs, ...p }) => {
+      const a = JSON.parse(attrs || '{}');
+      return { ...p, registration_no: a.registration_no ?? null, active_ingredient: a.active_ingredient ?? null, rate: doseRate(p.qty, p.unit, t.treated_amount, t.treated_unit) };
+    });
   return {
     ...t,
     status: t.reversed_by ? 'stornato' : 'eseguito',
-    lots: all(db, 'SELECT tl.lot_id, tl.pcs, tl.areas, l.code, l.article_code FROM phyto_treatment_lots tl JOIN lots l ON l.id = tl.lot_id WHERE tl.treatment_id = ? ORDER BY l.code', t.id)
-      .map((l) => ({ ...l, short_code: shortLotCode(l.code) })),
-    products: all(db, 'SELECT tp.*, m.description, m.unit, m.attrs FROM phyto_treatment_products tp JOIN materials m ON m.id = tp.material_id WHERE tp.treatment_id = ? ORDER BY tp.id', t.id)
-      .map((p) => ({ ...p, registration_no: JSON.parse(p.attrs || '{}').registration_no ?? null, attrs: undefined })),
+    lots,
+    products,
     areas: all(db, 'SELECT l.id, l.code FROM phyto_treatment_areas ta JOIN locations l ON l.id = ta.location_id WHERE ta.treatment_id = ? ORDER BY l.code', t.id),
+    missing: t.reversed_by ? [] : missingRegisterData({ treated_amount: t.treated_amount, treated_unit: t.treated_unit, products, lots }),
   };
 }
 
+type TreatmentFilter = { lot?: string; material_id?: string | number; location_id?: string | number; from?: string; to?: string; site?: string; limit?: number };
+
 /** Cronologia con filtri: lotto (anche ultime cifre), prodotto, serra, periodo, sede */
-export function listTreatments(db: DB, user: User, f: { lot?: string; material_id?: string | number; location_id?: string | number; from?: string; to?: string; site?: string; limit?: number }) {
+export function listTreatments(db: DB, user: User, f: TreatmentFilter) {
   requirePerm(user, 'fitosanitario');
   const where: string[] = [];
   const p: any[] = [];
@@ -261,6 +320,15 @@ export function listTreatments(db: DB, user: User, f: { lot?: string; material_i
   if (f.lot?.trim()) (where.push('EXISTS (SELECT 1 FROM phyto_treatment_lots x JOIN lots l ON l.id = x.lot_id WHERE x.treatment_id = t.id AND upper(l.code) LIKE ?)'), p.push(`%${f.lot.trim().toUpperCase()}%`));
   const rows = all(db, `${TREATMENT_SELECT} ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY t.date DESC, t.id DESC LIMIT ?`, ...p, Math.min(Number(f.limit) || 300, 2000));
   return rows.map((t) => decorate(db, t));
+}
+
+/** Tutti i trattamenti di una sede in un periodo, dal più vecchio: per l'export, quindi senza limite di righe */
+export function treatmentsForRegister(db: DB, f: { from: string; to: string; site?: string | null; reversed?: boolean }) {
+  return all(
+    db,
+    `${TREATMENT_SELECT} WHERE t.date >= ? AND t.date <= ? ${f.site ? 'AND t.site_code = ?' : ''} ${f.reversed ? '' : 'AND o.reversed_by IS NULL'} ORDER BY t.date, t.start_time, t.id`,
+    f.from, f.to, ...(f.site ? [f.site] : []),
+  ).map((t) => decorate(db, t));
 }
 
 /**

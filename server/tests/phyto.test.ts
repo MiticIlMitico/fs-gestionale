@@ -115,8 +115,8 @@ describe('Storno', () => {
     const r = registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [lot.id], products: [{ material_id: p, qty: 0.5 }, { material_id: o, qty: 2 }], target: 'Cocciniglia' });
     expect(materialStock(db, o, 'IT-001')).toBe(8);
     expect(() => reverseTreatment(db, admin, r.id, ' ')).toThrow(/motivo/);
-    // Il generico «Storna operazione» rimanda al Fitosanitario
-    expect(() => ops.reverseOp(db, admin, r.op_id, 'x')).toThrow(/Fitosanitario/);
+    // Il generico «Storna operazione» rimanda al Quaderno di campagna
+    expect(() => ops.reverseOp(db, admin, r.op_id, 'x')).toThrow(/Quaderno di campagna/);
     expect(operationsLog(db, admin, {}).find((x) => x.id === r.op_id)!.can_reverse).toBe(false);
     reverseTreatment(db, admin, r.id, 'Lotto sbagliato');
     expect(materialStock(db, p, 'IT-001')).toBe(5);

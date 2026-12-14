@@ -72,12 +72,12 @@ const TASKS: Task[] = [
     steps: ['Solo l\'amministratore può bloccare: apri il lotto e premi "Blocca", scrivendo il motivo.', 'Un lotto bloccato non si vende, non si sposta e non si rinvasa.', 'Per sbloccarlo serve di nuovo un motivo. Tutto resta nello storico del lotto.'],
   },
   {
-    icon: SprayCan, title: 'Ho fatto un trattamento fitosanitario', when: 'Dopo ogni trattamento, anche dal telefono (Trattamento).', to: '/fitosanitario', cta: 'Apri Fitosanitario', perm: 'fitosanitario',
+    icon: SprayCan, title: 'Ho fatto un trattamento fitosanitario', when: 'Dopo ogni trattamento, anche dal telefono (Trattamento).', to: '/quaderno-di-campagna', cta: 'Apri il Quaderno di campagna', perm: 'fitosanitario',
     steps: [
-      'In Fitosanitario › Registra trattamento scegli i lotti: cerca il codice (bastano le ultime cifre), l\'articolo o la serra, oppure aggiungi tutti i lotti di una serra.',
+      'In Quaderno di campagna › Registra trattamento scegli i lotti: cerca il codice (bastano le ultime cifre), l\'articolo o la serra, oppure aggiungi tutti i lotti di una serra.',
       'Scrivi data, avversità o motivo e chi l\'ha fatto. Se usi una ricetta, prodotti e dosi si compilano da soli.',
       'Per ogni prodotto scrivi la dose e la quantità usata: esce da sola dal magazzino della sede dei lotti.',
-      'Tempo di carenza, superficie o volume trattato e note sono facoltativi (sezione «Dati per il registro»).',
+      'In «Dati per il registro» scrivi superficie trattata, ora e tempo di carenza. Puoi farlo anche dopo: in Cronologia i trattamenti con dati mancanti sono segnalati e si completano con «Completa».',
       'Sbagliato? In Cronologia premi «Storna»: il trattamento resta come stornato e il prodotto torna in giacenza.',
     ],
   },

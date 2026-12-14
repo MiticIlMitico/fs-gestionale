@@ -262,7 +262,7 @@ function seedDemoInner(db: DB) {
   // Trattamenti fitosanitari (Fase 4): valgono per l'intero lotto e scaricano il prodotto dalla sede
   const treat = (date: string, lots: number[], products: { material_id: number; dose: string; qty: number }[], target: string, x: Record<string, any> = {}, user: User = marco) =>
     registerTreatment(db, user, { date, lot_ids: lots, products, target, operator: user.full_name, ...x });
-  treat('2026-06-10', [lavCut.id, rosCut.id], [{ material_id: fungi, dose: '2 ml/L', qty: 0.6 }], 'Prevenzione oidio e muffe', { recipe_id: recFungi, preharvest_days: 7, treated_amount: 300, treated_unit: 'L' });
+  treat('2026-06-10', [lavCut.id, rosCut.id], [{ material_id: fungi, dose: '2 ml/L', qty: 0.6 }], 'Prevenzione oidio e muffe', { recipe_id: recFungi, preharvest_days: 7, treated_amount: 300, treated_unit: 'm²', start_time: '07:30' });
   treat('2026-07-01', [fic55.id], [{ material_id: insect, dose: '0,5 ml/L', qty: 0.1 }], 'Afidi sulle punte', { preharvest_days: 14, notes: 'Prima del rinvaso in ø9' });
   treat('2026-08-15', [traCut.id], [{ material_id: acari, dose: '0,3 g/L', qty: 0.12 }], 'Ragnetto rosso', { treated_amount: 120, treated_unit: 'm²' }, luca);
 

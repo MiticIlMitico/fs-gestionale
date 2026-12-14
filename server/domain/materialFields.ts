@@ -1,7 +1,7 @@
 // MAT-1: campi di ogni magazzino materiali, in un unico punto (usato dal server e dall'interfaccia).
 // «diameter» e «color» sono colonne della tabella materials (il diametro serve alla regola del vaso, R27);
 // tutti gli altri campi finiscono nella colonna JSON «attrs». Per aggiungere un campo basta una riga qui.
-// Nota: in Fase 4 i fitosanitari passeranno a una sezione dedicata; la loro configurazione resta qui.
+// Nota: i fitosanitari si gestiscono nel Quaderno di campagna; la loro configurazione resta qui.
 
 export interface MaterialField {
   key: string;

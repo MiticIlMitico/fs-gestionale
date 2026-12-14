@@ -1,8 +1,8 @@
-// Reparto Fitosanitario (Fase 4 §6.1): registra trattamento, prodotti, ricette, cronologia, programmazione.
+// Quaderno di campagna (Fase 4 §6.1): registra trattamento, magazzino prodotti, prodotti ammessi, ricette, cronologia, programmazione.
 // Un trattamento vale per l'intero lotto (D2); i prodotti si scaricano da soli dalla sede dei lotti; si corregge con lo storno.
 import { useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { SprayCan, Plus, ShoppingCart, Trash2, Undo2, CalendarClock, CheckCircle2, Search, X, Split, BookOpen, Pencil, Play } from 'lucide-react';
+import { SprayCan, Plus, ShoppingCart, Trash2, Undo2, CalendarClock, CheckCircle2, Search, X, Split, BookOpen, Pencil, Play, Download, ListChecks } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, date, eur3, today } from '../lib/format';
@@ -11,10 +11,12 @@ import {
   RequiredNote, FormSection, LotCode, Checkbox,
 } from '../components/ui';
 import { PurchaseModal, MaterialForm } from './Materials';
+import { Catalog, CatalogBadge } from './PhytoCatalog';
+import { RegisterFields, CompleteModal, ExportModal, areasSqm, emptyRegister } from './PhytoRegister';
 
-type Tab = 'registra' | 'prodotti' | 'ricette' | 'cronologia' | 'programmazione';
+type Tab = 'registra' | 'prodotti' | 'ammessi' | 'ricette' | 'cronologia' | 'programmazione';
 type PhytoLot = { id: number; code: string; short_code: string; article_code: string; article_desc: string; variety_name: string; site_code: string; status: string; stock: number; areas: { id: number; code: string }[] };
-type Product = { id: number; description: string; unit: string; archived: number; attrs: Record<string, any>; stock: Record<string, number>; last_price: number; last_purchase: string | null; used_12m: number; treatments: number };
+type Product = { id: number; description: string; unit: string; archived: number; attrs: Record<string, any>; stock: Record<string, number>; last_price: number; last_purchase: string | null; used_12m: number; treatments: number; catalog: { registration_no: string; name: string; expires_on: string | null; state: 'ammesso' | 'scaduto' | 'revocato' | 'sospeso' } | null };
 type Item = { material_id: string; dose: string; qty: string };
 
 const qtyFmt = (v: number | null | undefined, unit?: string) => (v == null ? '–' : `${String(Math.round(v * 1000) / 1000).replace('.', ',')}${unit ? ' ' + unit : ''}`);
@@ -31,23 +33,28 @@ export default function Phyto() {
   const [params, setParams] = useSearchParams();
   const tab = (params.get('tab') as Tab) || 'registra';
   const setTab = (t: Tab) => setParams({ tab: t }, { replace: true });
+  const [exporting, setExporting] = useState(false);
   return (
     <div className="mx-auto max-w-[1300px] px-4 pb-12 pt-2 sm:px-6 lg:px-8">
       <PageHeader
         icon={<SprayCan size={21} />}
-        title="Fitosanitario"
-        sub="Trattamenti sui lotti, magazzino dei prodotti, ricette e trattamenti da fare."
+        title="Quaderno di campagna"
+        sub="Il registro dei trattamenti fitosanitari: cosa, dove, quando e con quale prodotto."
+        actions={<Button icon={<Download size={15} />} onClick={() => setExporting(true)}>Esporta</Button>}
         help={<ul>
           <li>Un trattamento vale per <b>tutto il lotto</b>. Per trattarne solo una parte, prima <b>dividi il lotto</b> (scheda lotto › Rinvasa nello stesso articolo): la parte separata diventa un lotto figlio.</li>
-          <li>La quantità di prodotto usata <b>esce da sola</b> dal magazzino della sede dei lotti. Gli acquisti si registrano in <b>Prodotti</b>.</li>
+          <li>La quantità di prodotto usata <b>esce da sola</b> dal magazzino della sede dei lotti. Gli acquisti si registrano in <b>Magazzino prodotti</b>.</li>
           <li>I trattamenti <b>non entrano nel costo</b> del lotto. Se ne registri uno sbagliato, in <b>Cronologia</b> premi <b>Storna</b>: il prodotto torna in giacenza.</li>
           <li>I lotti nati da un rinvaso o da una divisione non ereditano i trattamenti, ma nella loro scheda vedi quelli dei <b>lotti di origine</b>.</li>
-          <li>N. di registrazione, tempo di carenza e superficie o volume trattato sono per ora <b>facoltativi</b>.</li>
+          <li>Il registro europeo chiede anche <b>n. di registrazione</b>, <b>superficie trattata</b> e <b>codice EPPO</b> della pianta. Puoi salvare senza: in <b>Cronologia</b> i trattamenti con dati mancanti sono segnalati e li completi dopo.</li>
+          <li><b>Prodotti ammessi</b> è l'elenco del Ministero della Salute. Se usi un prodotto scaduto o revocato il programma ti avvisa, ma non ti blocca.</li>
+          <li>Con <b>Esporta</b> scarichi in Excel o PDF i trattamenti di una sede, dal giorno al giorno che scegli.</li>
         </ul>}
       />
       <Tabs value={tab} onChange={setTab} tabs={[
         { id: 'registra', label: 'Registra trattamento' },
-        { id: 'prodotti', label: 'Prodotti' },
+        { id: 'prodotti', label: 'Magazzino prodotti' },
+        { id: 'ammessi', label: 'Prodotti ammessi' },
         { id: 'ricette', label: 'Ricette' },
         { id: 'cronologia', label: 'Cronologia' },
         { id: 'programmazione', label: 'Programmazione' },
@@ -55,10 +62,12 @@ export default function Phyto() {
       <div className="mt-4">
         {tab === 'registra' && <RegisterTreatment key={(params.get('piano') ?? '') + (params.get('ricetta') ?? '')} planId={params.get('piano')} recipeId={params.get('ricetta')} onDone={(fromPlan) => fromPlan && setTab('programmazione')} />}
         {tab === 'prodotti' && <Products />}
+        {tab === 'ammessi' && <Catalog />}
         {tab === 'ricette' && <Recipes onUse={(id) => setParams({ tab: 'registra', ricetta: String(id) })} />}
         {tab === 'cronologia' && <History />}
         {tab === 'programmazione' && <Plans onExecute={(id) => setParams({ tab: 'registra', piano: String(id) })} />}
       </div>
+      {exporting && <ExportModal onClose={() => setExporting(false)} />}
     </div>
   );
 }
@@ -161,7 +170,8 @@ function ProductRows({ items, setItems, products, site, requireQty }: { items: I
         const over = p && site && it.qty && Number(it.qty.replace(',', '.')) > (stock ?? 0);
         return (
           <div key={i} className="grid grid-cols-2 gap-3 rounded-2xl bg-paper/70 p-3 ring-1 ring-line sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_minmax(0,1fr)_auto]">
-            <Field label={`Prodotto ${items.length > 1 ? i + 1 : ''}`} required className="col-span-2 sm:col-span-1">
+            <Field label={`Prodotto ${items.length > 1 ? i + 1 : ''}`} required className="col-span-2 sm:col-span-1"
+              error={p?.catalog && p.catalog.state !== 'ammesso' ? `Risulta ${p.catalog.state} nell'elenco del Ministero${p.catalog.expires_on ? ` (scadenza ${date(p.catalog.expires_on)})` : ''}: controlla se puoi ancora usarlo.` : null}>
               <Select value={it.material_id} onChange={(e) => set(i, { material_id: e.target.value })}>
                 <option value="">Scegli il prodotto…</option>
                 {active.map((x) => <option key={x.id} value={x.id}>{x.description}{site ? ` · ${qtyFmt(x.stock[site], x.unit)} a ${site}` : ` (${x.unit})`}</option>)}
@@ -188,12 +198,12 @@ function ProductRows({ items, setItems, products, site, requireQty }: { items: I
 
 /** Modulo di registrazione: usato nella pagina e nell'app da telefono */
 export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planId?: string | null; recipeId?: string | null; onDone?: (fromPlan: boolean) => void; compact?: boolean }) {
-  const { user } = useAuth();
+  const { user, meta } = useAuth();
   const toast = useToast();
   const { data: lots, reload: reloadLots } = useFetch<PhytoLot[]>('/phyto/lots');
   const { data: products, reload: reloadProducts } = useFetch<Product[]>('/phyto/products');
   const { data: recipes } = useFetch<any[]>('/phyto/recipes');
-  const blank = () => ({ date: today(), lot_ids: [] as number[], recipe_id: '', target: '', operator: user?.full_name ?? '', notes: '', preharvest_days: '', treated_amount: '', treated_unit: 'm²', plan_id: '' });
+  const blank = () => ({ date: today(), lot_ids: [] as number[], recipe_id: '', target: '', operator: user?.full_name ?? '', notes: '', ...emptyRegister(), plan_id: '' });
   const [f, setF] = useState(blank);
   const [items, setItems] = useState<Item[]>([emptyItem()]);
   const [lotErr, setLotErr] = useState<string | null>(null);
@@ -271,11 +281,9 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
     </div>
   );
   const optional = (
-    <FormSection title="Dati per il registro" sub="facoltativi">
+    <FormSection title="Dati per il registro" sub={compact ? "anche dopo" : "si possono completare anche dopo"} defaultOpen={!compact}>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
-        <Field label="Tempo di carenza (giorni)" hint="Giorni prima della vendita"><Input type="number" min={0} step={1} value={f.preharvest_days} onChange={(e) => setF({ ...f, preharvest_days: e.target.value })} /></Field>
-        <Field label="Superficie o volume trattato"><Input type="text" inputMode="decimal" value={f.treated_amount} onChange={(e) => setF({ ...f, treated_amount: e.target.value })} placeholder="es. 300" /></Field>
-        <Field label="Unità"><Select value={f.treated_unit} onChange={(e) => setF({ ...f, treated_unit: e.target.value })}><option value="m²">m² (superficie)</option><option value="L">L di miscela (volume)</option></Select></Field>
+        <RegisterFields value={f} onChange={(p) => setF({ ...f, ...p })} sqm={areasSqm(meta?.locations, chosen.flatMap((l) => l.areas.map((a) => a.id)))} />
         <Field label="Note" className="col-span-2 md:col-span-4"><Textarea value={f.notes} onChange={(e) => setF({ ...f, notes: e.target.value })} placeholder="Condizioni, attrezzatura, cose da ricontrollare…" /></Field>
       </div>
     </FormSection>
@@ -308,7 +316,7 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
       <Card title="2. Quando, perché e chi">{detailsBlock}</Card>
       <Card title="3. Prodotti usati" sub={site ? `Escono dal magazzino della sede ${site}` : 'Escono dal magazzino della sede dei lotti'}>
         <ProductRows items={items} setItems={setItems} products={products} site={site} requireQty />
-        {products && !products.filter((p) => !p.archived).length && <p className="mt-2 text-[12.5px] text-ink-3">Non c'è ancora nessun prodotto: crealo nella scheda <b>Prodotti</b>.</p>}
+        {products && !products.filter((p) => !p.archived).length && <p className="mt-2 text-[12.5px] text-ink-3">Non c'è ancora nessun prodotto: aggiungilo dalla scheda <b>Prodotti ammessi</b>.</p>}
       </Card>
       {optional}
       <ErrorBox>{error}</ErrorBox>
@@ -340,10 +348,10 @@ function Products() {
             <thead><tr><Th>Prodotto</Th><Th>Principio attivo</Th><Th>N. reg.</Th>{sites.map((s) => <Th key={s.code} className="text-right">{s.code}</Th>)}<Th className="text-right">Usato 12 mesi</Th><Th className="text-right">Ultimo prezzo</Th><Th /></tr></thead>
             <tbody>
               {data.map((m) => (
-                <tr key={m.id} className={cx('cursor-pointer hover:bg-paper', m.archived && 'opacity-50')} onClick={() => nav(`/fitosanitario/prodotti/${m.id}`)}>
-                  <Td className="min-w-[180px]"><Link to={`/fitosanitario/prodotti/${m.id}`} onClick={(e) => e.stopPropagation()} className="font-medium hover:underline">{m.description}</Link><div className="text-[11.5px] text-ink-3">{[m.attrs.package, `unità: ${m.unit}`].filter(Boolean).join(' · ')}</div></Td>
+                <tr key={m.id} className={cx('cursor-pointer hover:bg-paper', m.archived && 'opacity-50')} onClick={() => nav(`/quaderno-di-campagna/prodotti/${m.id}`)}>
+                  <Td className="min-w-[180px]"><Link to={`/quaderno-di-campagna/prodotti/${m.id}`} onClick={(e) => e.stopPropagation()} className="font-medium hover:underline">{m.description}</Link><div className="text-[11.5px] text-ink-3">{[m.attrs.package, `unità: ${m.unit}`].filter(Boolean).join(' · ')}</div></Td>
                   <Td>{m.attrs.active_ingredient ?? '–'}</Td>
-                  <Td className="whitespace-nowrap">{m.attrs.registration_no ?? '–'}</Td>
+                  <Td className="whitespace-nowrap">{m.attrs.registration_no ?? '–'}{m.catalog && m.catalog.state !== 'ammesso' && <div className="mt-0.5"><CatalogBadge state={m.catalog.state} /></div>}</Td>
                   {sites.map((s) => <Td key={s.code} className={cx('text-right num font-medium whitespace-nowrap', (m.stock[s.code] ?? 0) < 0 && 'text-rust')}>{qtyFmt(m.stock[s.code] ?? 0, m.unit)}</Td>)}
                   <Td className="text-right num whitespace-nowrap">{qtyFmt(m.used_12m, m.unit)}</Td>
                   <Td className="text-right num">{m.last_purchase ? `${eur3(m.last_price)}/${m.unit}` : '–'}</Td>
@@ -354,7 +362,7 @@ function Products() {
           </table>
         )}
       </div>
-      <p className="mt-3 text-[12px] text-ink-3">Stesso prodotto in una confezione diversa = un altro prodotto (l'unità di misura si sceglie alla creazione). I prodotti con «(demo)» nel nome sono esempi.</p>
+      <p className="mt-3 text-[12px] text-ink-3">Per un prodotto in commercio parti da <b>Prodotti ammessi</b>: nome, sostanza attiva e n. di registrazione si compilano da soli. Stesso prodotto in una confezione diversa = un altro prodotto (l'unità di misura si sceglie alla creazione). I prodotti con «(demo)» nel nome sono esempi.</p>
       {modal?.t === 'new' && w && <MaterialForm warehouse={w} onClose={() => setModal(null)} onDone={() => done('Prodotto creato')} />}
       {modal?.t === 'buy' && <PurchaseModal material={{ ...modal.m, mode: 'registro' }} onClose={() => setModal(null)} onDone={() => done('Acquisto registrato: giacenza aggiornata')} />}
     </>
@@ -449,7 +457,7 @@ function ReverseTreatmentModal({ t, onClose, onDone }: { t: any; onClose: () => 
 }
 
 /** Elenco di trattamenti (cronologia e scheda lotto) */
-export function TreatmentTable({ rows, onReverse, showLots = true }: { rows: any[]; onReverse?: (t: any) => void; showLots?: boolean }) {
+export function TreatmentTable({ rows, onReverse, onComplete, showLots = true }: { rows: any[]; onReverse?: (t: any) => void; onComplete?: (t: any) => void; showLots?: boolean }) {
   return (
     <div className="overflow-x-auto">
       <table className="w-full text-[13px]">
@@ -457,17 +465,17 @@ export function TreatmentTable({ rows, onReverse, showLots = true }: { rows: any
         <tbody>
           {rows.map((t) => (
             <tr key={t.id} className={cx('align-top', t.status === 'stornato' && 'text-ink-3')}>
-              <Td className="num whitespace-nowrap">{date(t.date)}</Td>
-              {showLots && <Td className="min-w-[150px]"><div className="flex flex-col gap-0.5">{t.lots.map((l: any) => <Link key={l.lot_id} to={`/lotti/${l.lot_id}?tab=trattamenti`} className="hover:underline"><LotCode code={l.code} size="sm" /> <span className="text-[11.5px] text-ink-3 num">{n(l.pcs)} pz</span></Link>)}</div></Td>}
+              <Td className="num whitespace-nowrap">{date(t.date)}{t.start_time && <div className="text-[11.5px] text-ink-3">ore {t.start_time}</div>}</Td>
+              {showLots && <Td className="min-w-[125px]"><div className="flex flex-col gap-0.5">{t.lots.map((l: any) => <Link key={l.lot_id} to={`/lotti/${l.lot_id}?tab=trattamenti`} className="hover:underline"><LotCode code={l.code} size="sm" /> <span className="text-[11.5px] text-ink-3 num">{n(l.pcs)} pz</span></Link>)}</div></Td>}
               <Td className="whitespace-nowrap">{t.site_code}{t.areas.length ? ` · ${t.areas.map((a: any) => a.code).join(', ')}` : ''}</Td>
-              <Td className="min-w-[180px]">
-                {t.products.map((p: any) => <div key={p.id}><span className="font-medium">{p.description}</span> <span className="text-ink-2 num">{[p.dose, qtyFmt(p.qty, p.unit)].filter(Boolean).join(' · ')}</span>{p.registration_no && <span className="text-[11.5px] text-ink-3"> · reg. {p.registration_no}</span>}</div>)}
+              <Td className="min-w-[140px]">
+                {t.products.map((p: any) => <div key={p.id}><span className="font-medium">{p.description}</span> <span className="text-ink-2 num">{[p.dose, qtyFmt(p.qty, p.unit)].filter(Boolean).join(' · ')}</span>{p.registration_no && <span className="text-[11.5px] text-ink-3"> · reg. {p.registration_no}</span>}{p.rate && <span className="text-[11.5px] text-ink-3 num"> · {qtyFmt(p.rate.value, p.rate.unit)}</span>}</div>)}
                 {t.recipe_name && <div className="text-[11.5px] text-ink-3">Ricetta: {t.recipe_name}</div>}
               </Td>
-              <Td className="min-w-[140px]">{t.target}{t.notes && <div className="text-[11.5px] text-ink-3">{t.notes}</div>}{t.preharvest_days != null && <div className="text-[11.5px] text-ink-2 num">Carenza {t.preharvest_days} {t.preharvest_days === 1 ? 'giorno' : 'giorni'}</div>}{t.treated_amount != null && <div className="text-[11.5px] text-ink-3 num">{qtyFmt(t.treated_amount, t.treated_unit)} trattati</div>}</Td>
+              <Td className="min-w-[110px]">{t.target}{t.notes && <div className="text-[11.5px] text-ink-3">{t.notes}</div>}{t.preharvest_days != null && <div className="text-[11.5px] text-ink-2 num">Carenza {t.preharvest_days} {t.preharvest_days === 1 ? 'giorno' : 'giorni'}</div>}{t.treated_amount != null && <div className="text-[11.5px] text-ink-3 num">{qtyFmt(t.treated_amount, t.treated_unit)} trattati</div>}{t.growth_stage && <div className="text-[11.5px] text-ink-3 num">Fase BBCH {t.growth_stage}</div>}</Td>
               <Td>{t.operator}</Td>
-              <Td>{t.status === 'stornato' ? <span title={`Stornato il ${date(t.reversed_date)} da ${t.reversed_user}: ${t.reversed_reason}`}><Badge>stornato</Badge><div className="mt-0.5 max-w-[160px] text-[11px]">{t.reversed_reason}</div></span> : <Badge tone="emesso">eseguito</Badge>}</Td>
-              {onReverse && <Td className="text-right">{t.status === 'eseguito' && <Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={() => onReverse(t)} aria-label={`Storna il trattamento del ${date(t.date)}`}>Storna</Button>}</Td>}
+              <Td>{t.status === 'stornato' ? <span title={`Stornato il ${date(t.reversed_date)} da ${t.reversed_user}: ${t.reversed_reason}`}><Badge>stornato</Badge><div className="mt-0.5 max-w-[160px] text-[11px]">{t.reversed_reason}</div></span> : <><Badge tone="emesso">eseguito</Badge>{onComplete && t.missing.length > 0 && <div className="mt-1 min-w-[96px] max-w-[150px] text-[11px] leading-snug text-amber">Manca: {t.missing.join(', ')}</div>}</>}</Td>
+              {onReverse && <Td className="text-right">{t.status === 'eseguito' && <div className="flex flex-col items-end gap-1">{onComplete && <Button size="sm" variant={t.missing.length ? 'secondary' : 'ghost'} icon={<Pencil size={13} />} onClick={() => onComplete(t)} aria-label={`${t.missing.length ? 'Completa' : 'Modifica'} i dati del registro del ${date(t.date)}`}>{t.missing.length ? 'Completa' : 'Dati'}</Button>}<Button size="sm" variant="ghost" icon={<Undo2 size={13} />} onClick={() => onReverse(t)} aria-label={`Storna il trattamento del ${date(t.date)}`}>Storna</Button></div>}</Td>}
             </tr>
           ))}
         </tbody>
@@ -479,29 +487,36 @@ export function TreatmentTable({ rows, onReverse, showLots = true }: { rows: any
 function History() {
   const { meta } = useAuth();
   const toast = useToast();
-  const [flt, setFlt] = useState({ lot: '', material_id: '', location_id: '', from: '', to: '' });
+  const [flt, setFlt] = useState({ lot: '', material_id: '', site: '', location_id: '', from: '', to: '' });
   const [q, setQ] = useState(flt);
   useEffect(() => { const t = setTimeout(() => setQ(flt), 250); return () => clearTimeout(t); }, [flt]);
   const { data, loading, reload } = useFetch<any[]>('/phyto/treatments', Object.fromEntries(Object.entries(q).filter(([, v]) => v)));
   const { data: products } = useFetch<Product[]>('/phyto/products');
   const [rev, setRev] = useState<any>(null);
+  const [fill, setFill] = useState<any>(null);
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const incomplete = (data ?? []).filter((t) => t.missing.length);
+  const rows = onlyMissing && incomplete.length ? incomplete : data ?? [];
   const areas = sortAreas((meta?.locations ?? []).filter((l) => l.level === 'area'));
   const active = Object.values(flt).some(Boolean);
   return (
     <>
       <Card className="mb-4">
-        <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-3 xl:grid-cols-6">
           <Field label="Lotto" hint="Anche solo le ultime cifre"><Input value={flt.lot} onChange={(e) => setFlt({ ...flt, lot: e.target.value })} placeholder="es. 034-A" /></Field>
           <Field label="Prodotto"><Select value={flt.material_id} onChange={(e) => setFlt({ ...flt, material_id: e.target.value })}><option value="">Tutti</option>{(products ?? []).map((p) => <option key={p.id} value={p.id}>{p.description}</option>)}</Select></Field>
-          <Field label="Serra o terrazza"><Select value={flt.location_id} onChange={(e) => setFlt({ ...flt, location_id: e.target.value })}><option value="">Tutte</option>{areas.map((a) => <option key={a.id} value={a.id}>{a.site_code}-{a.code}</option>)}</Select></Field>
+          <Field label="Sede"><Select value={flt.site} onChange={(e) => setFlt({ ...flt, site: e.target.value, location_id: '' })}><option value="">Tutte</option>{(meta?.sites ?? []).map((x) => <option key={x.code} value={x.code}>{x.code}</option>)}</Select></Field>
+          <Field label="Serra o terrazza"><Select value={flt.location_id} onChange={(e) => setFlt({ ...flt, location_id: e.target.value })}><option value="">Tutte</option>{areas.filter((a) => !flt.site || a.site_code === flt.site).map((a) => <option key={a.id} value={a.id}>{a.site_code}-{a.code}</option>)}</Select></Field>
           <Field label="Dal"><Input type="date" value={flt.from} onChange={(e) => setFlt({ ...flt, from: e.target.value })} /></Field>
           <Field label="Al"><Input type="date" value={flt.to} onChange={(e) => setFlt({ ...flt, to: e.target.value })} /></Field>
         </div>
-        {active && <button className="mt-2 text-[12.5px] font-semibold text-leaf hover:underline" onClick={() => setFlt({ lot: '', material_id: '', location_id: '', from: '', to: '' })}>Togli i filtri</button>}
+        {active && <button className="mt-2 text-[12.5px] font-semibold text-leaf hover:underline" onClick={() => setFlt({ lot: '', material_id: '', site: '', location_id: '', from: '', to: '' })}>Togli i filtri</button>}
       </Card>
-      <Card pad={false} title="Trattamenti" sub={data ? `${n(data.length)} ${data.length === 1 ? 'trattamento' : 'trattamenti'}${active ? ' con questi filtri' : ''}` : undefined}>
-        {loading && !data ? <Loading /> : !data?.length ? <Empty>Nessun trattamento{active ? ' con questi filtri' : ''}</Empty> : <TreatmentTable rows={data} onReverse={setRev} />}
+      <Card pad={false} title="Trattamenti" sub={data ? `${n(data.length)} ${data.length === 1 ? 'trattamento' : 'trattamenti'}${active ? ' con questi filtri' : ''}` : undefined}
+        actions={incomplete.length > 0 && <Button size="sm" icon={<ListChecks size={14} />} aria-pressed={onlyMissing} onClick={() => setOnlyMissing(!onlyMissing)}>{onlyMissing ? 'Mostra tutti' : `${n(incomplete.length)} con dati mancanti`}</Button>}>
+        {loading && !data ? <Loading /> : !data?.length ? <Empty>Nessun trattamento{active ? ' con questi filtri' : ''}</Empty> : <TreatmentTable rows={rows} onReverse={setRev} onComplete={setFill} />}
       </Card>
+      {fill && <CompleteModal t={fill} onClose={() => setFill(null)} onDone={() => { setFill(null); reload(); toast('Dati del registro salvati'); }} />}
       {rev && <ReverseTreatmentModal t={rev} onClose={() => setRev(null)} onDone={() => { setRev(null); reload(); toast('Storno registrato: i prodotti sono tornati in giacenza'); }} />}
     </>
   );
@@ -611,7 +626,7 @@ export function LotTreatments({ lotId }: { lotId: number }) {
     <div className="space-y-4">
       {data.preharvest_until && <InfoBox tone="amber">Tempo di carenza in corso: fino al <b>{date(data.preharvest_until)}</b> (ultimo trattamento con carenza indicata).</InfoBox>}
       <Card title="Trattamenti di questo lotto" pad={false}
-        actions={can('fitosanitario') && <Link to="/fitosanitario" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-[12.5px] font-semibold ring-1 ring-line-strong hover:bg-paper"><SprayCan size={13} /> Registra trattamento</Link>}>
+        actions={can('fitosanitario') && <Link to="/quaderno-di-campagna" className="inline-flex h-8 items-center gap-1.5 rounded-full bg-white px-3 text-[12.5px] font-semibold ring-1 ring-line-strong hover:bg-paper"><SprayCan size={13} /> Registra trattamento</Link>}>
         {data.own.length ? <TreatmentTable rows={data.own} showLots={false} /> : <Empty>Nessun trattamento registrato su questo lotto</Empty>}
       </Card>
       {data.ancestors.length > 0 && (
@@ -636,12 +651,12 @@ export function LotTreatments({ lotId }: { lotId: number }) {
 export function PhytoDueCard({ plans }: { plans: any[] }) {
   return (
     <Card title="Trattamenti in scadenza" sub="Programmati scaduti o nei prossimi 7 giorni" pad={false}
-      actions={<Link to="/fitosanitario?tab=programmazione" className="text-[12.5px] font-semibold text-leaf hover:underline">Programmazione</Link>}>
+      actions={<Link to="/quaderno-di-campagna?tab=programmazione" className="text-[12.5px] font-semibold text-leaf hover:underline">Programmazione</Link>}>
       {plans.length ? (
         <ul className="px-3 pb-3">
           {plans.map((p) => (
             <li key={p.id}>
-              <Link to={`/fitosanitario?tab=registra&piano=${p.id}`} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 hover:bg-paper">
+              <Link to={`/quaderno-di-campagna?tab=registra&piano=${p.id}`} className="flex items-center justify-between gap-2 rounded-xl px-3 py-2 hover:bg-paper">
                 <div className="min-w-0">
                   <div className="truncate text-[13px] font-semibold">{p.recipe_name ?? p.target}</div>
                   <div className="truncate text-[12px] text-ink-3">{p.location_code ? `Serra ${p.site_code}-${p.location_code}` : (p.lots ?? []).join(', ')}</div>

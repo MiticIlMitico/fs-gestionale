@@ -1,6 +1,7 @@
 // Anagrafiche: sedi, aree, settori, varietà, articoli (§3, §4.3)
 import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, fail } from '../domain/permissions.js';
+import { EPPO_RE } from '../domain/phytoRegister.js';
 import {
   VARIETY_CODE_RE, SITE_CODE_RE, articleCode, articleDescription, suggestVarietyCode, naturalCompare, diameterCode,
 } from '../domain/codes.js';
@@ -127,10 +128,13 @@ export function saveVariety(db: DB, user: User, inp: any, isNew: boolean) {
   if (!VARIETY_CODE_RE.test(code)) fail('Codice varietà: 6 lettere maiuscole (3 genere + 3 specie), es. FICBEN');
   for (const [k, l] of [['botanical_name', 'Nome botanico'], ['name_it', 'Nome commerciale'], ['family', 'Famiglia / gruppo merceologico']])
     if (!String(inp[k] ?? '').trim()) fail(`${l} obbligatorio`);
-  const row = {
+  const eppo = String(inp.eppo_code ?? '').trim().toUpperCase();
+  if (eppo && !EPPO_RE.test(eppo)) fail('Codice EPPO: 5 o 6 lettere maiuscole o cifre, come si legge su gd.eppo.int');
+  const row: Record<string, any> = {
     botanical_name: inp.botanical_name.trim(), name_it: inp.name_it.trim(), names_json: JSON.stringify(inp.names ?? {}),
     family: inp.family.trim(), usual_origin: inp.usual_origin || null, min_temp: inp.min_temp === '' || inp.min_temp == null ? null : Number(inp.min_temp),
     exposure: inp.exposure || null, environment: inp.environment || null, notes: inp.notes || null, photos_json: JSON.stringify(inp.photos ?? []),
+    eppo_code: eppo || null,
   };
   if (isNew) {
     if (one(db, 'SELECT 1 FROM varieties WHERE code = ?', code)) fail(`Il codice ${code} esiste già: scegline un altro (es. con l'ultima lettera diversa)`);

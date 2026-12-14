@@ -18,11 +18,11 @@ export default function Materials() {
       <PageHeader
         icon={<Package size={21} />}
         title="Materiali"
-        sub="Un magazzino per ogni tipo di materiale: vasi, ciotole, vassoi, etichette, terriccio, concimi e altro. I prodotti fitosanitari sono nel reparto Fitosanitario."
+        sub="Un magazzino per ogni tipo di materiale: vasi, ciotole, vassoi, etichette, terriccio, concimi e altro. I prodotti fitosanitari sono nel Quaderno di campagna."
         help={<ul>
           <li><b>A pezzo</b> (vasi, ciotole, vassoi, etichette): giacenza contata per sede. Si comprano a bancali e con <b>Distribuisci alle sedi</b> si dice quanti vanno a IT-001 e quanti a IT-002. Nel rinvaso i vasi escono da soli.</li>
           <li><b>Solo registro</b> (terriccio, concimi): si registrano gli acquisti per vedere ogni quanto si ricompra e come cambia il prezzo. Non entrano nel costo dei lotti.</li>
-          <li>I <b>prodotti fitosanitari</b> si gestiscono nella sezione <b>Fitosanitario</b>, con giacenza per sede che scende da sola a ogni trattamento.</li>
+          <li>I <b>prodotti fitosanitari</b> si gestiscono nel <b>Quaderno di campagna</b>, con giacenza per sede che scende da sola a ogni trattamento.</li>
           <li>Ogni magazzino chiede solo i dati che servono: il diametro per vasi e ciotole, i fori per i vassoi, la confezione per terriccio e concimi.</li>
           <li>L'<b>unità di misura</b> si sceglie quando crei il materiale e non si cambia: lo stesso prodotto in una confezione diversa è un altro materiale.</li>
           <li>L'amministratore può aggiungere altri magazzini.</li>
@@ -33,14 +33,14 @@ export default function Materials() {
       {loading && !data ? <Loading /> : (
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           {data?.map((w) => w.section === 'fitosanitario' ? (
-            // FITO-1: i fitosanitari vivono nel reparto Fitosanitario; qui resta solo un collegamento
-            <Link key={w.code} to="/fitosanitario?tab=prodotti" className="group rounded-[20px] border border-dashed border-line-strong bg-white/60 p-4 hover:bg-white">
+            // FITO-1: i fitosanitari vivono nel Quaderno di campagna; qui resta solo un collegamento
+            <Link key={w.code} to="/quaderno-di-campagna?tab=prodotti" className="group rounded-[20px] border border-dashed border-line-strong bg-white/60 p-4 hover:bg-white">
               <div className="flex items-center justify-between">
                 <SprayCan size={18} className="text-leaf" />
                 <Badge>collegamento</Badge>
               </div>
               <div className="mt-3 flex items-center gap-1.5 text-base font-semibold group-hover:text-leaf">{w.name} <ArrowRight size={15} /></div>
-              <div className="mt-1 text-[12.5px] text-ink-3">Si gestiscono nel reparto Fitosanitario: giacenza per sede e scarico a ogni trattamento.</div>
+              <div className="mt-1 text-[12.5px] text-ink-3">Si gestiscono nel Quaderno di campagna: giacenza per sede e scarico a ogni trattamento.</div>
             </Link>
           ) : (
             <Link key={w.code} to={`/materiali/${w.code}`} className="group rounded-[20px] bg-white shadow-[var(--shadow-card)] p-4 hover:border-leaf">
@@ -127,11 +127,11 @@ function DistributeModal({ purchase, onClose, onDone }: { purchase: any; onClose
 }
 
 /** MAT-1: i campi vengono dalla configurazione del magazzino (server/domain/materialFields.ts) */
-export function MaterialForm({ warehouse, initial, onClose, onDone }: { warehouse: { code: string; name: string; mode: string; is_pot?: number }; initial?: any; onClose: () => void; onDone: () => void }) {
+export function MaterialForm({ warehouse, initial, prefill, onClose, onDone }: { warehouse: { code: string; name: string; mode: string; is_pot?: number }; initial?: any; prefill?: Record<string, string>; onClose: () => void; onDone: () => void }) {
   const cfg = warehouseConfig(warehouse);
   const [f, setF] = useState<any>(() => initial
     ? { ...initial, ...Object.fromEntries(cfg.fields.map((x) => [x.key, materialValue(initial, x.key) ?? ''])) }
-    : { warehouse_code: warehouse.code, description: '', unit: '', ...Object.fromEntries(cfg.fields.map((x) => [x.key, ''])) });
+    : { warehouse_code: warehouse.code, description: '', unit: '', ...Object.fromEntries(cfg.fields.map((x) => [x.key, ''])), ...prefill });
   const { busy, error, run } = useAction();
   const save = () => run(async () => { initial ? await api(`/materials/${initial.id}`, { method: 'PUT', body: f }) : await api('/materials', { body: f }); onDone(); });
   return (
@@ -174,7 +174,7 @@ export function MaterialWarehouse() {
   const { data, loading, reload } = useFetch<any[]>('/materials', { warehouse: code });
   const [modal, setModal] = useState<any>(null);
   if (!w) return <div className="p-6">Magazzino non trovato</div>;
-  if (w.section === 'fitosanitario') return <Navigate to="/fitosanitario?tab=prodotti" replace />;
+  if (w.section === 'fitosanitario') return <Navigate to="/quaderno-di-campagna?tab=prodotti" replace />;
   const piece = w.mode === 'pezzo';
   // Solo le colonne pertinenti: quelle del magazzino che hanno almeno un valore
   const cols = warehouseConfig(w).fields.filter((x) => x.column && (data ?? []).some((m) => cell(m, x) !== '–'));
@@ -262,7 +262,7 @@ export function MaterialDetail() {
   return (
     <div className="mx-auto max-w-[1300px] px-4 pb-12 pt-2 sm:px-6 lg:px-8">
       <PageHeader crumbs={phyto
-          ? <><Link to="/fitosanitario" className="hover:underline">Fitosanitario</Link> / <Link to="/fitosanitario?tab=prodotti" className="hover:underline">Prodotti</Link></>
+          ? <><Link to="/quaderno-di-campagna" className="hover:underline">Quaderno di campagna</Link> / <Link to="/quaderno-di-campagna?tab=prodotti" className="hover:underline">Magazzino prodotti</Link></>
           : <><Link to="/materiali" className="hover:underline">Magazzini materiali</Link> / <Link to={`/materiali/${m.warehouse_code}`} className="hover:underline">{m.warehouse_name}</Link></>} title={m.description}
         sub={[...warehouseConfig({ code: m.warehouse_code, mode: m.mode }).fields.filter((x) => cell(m, x) !== '–').map((x) => `${x.label.replace(/ \(cm\)$/, '')}: ${cell(m, x)}`), `unità: ${m.unit}`].join(' · ')}
         actions={can(perm) && <><Button onClick={() => setModal({ t: 'edit' })}>Modifica</Button><Button variant="primary" icon={<ShoppingCart size={15} />} onClick={() => setModal({ t: 'buy' })}>Registra acquisto</Button></>} />
