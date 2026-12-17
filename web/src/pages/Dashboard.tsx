@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
-import { Lock, ArrowRight, ArrowUpRight, PackagePlus, Sprout, FolderTree, Repeat2, Receipt, ClipboardCheck, Boxes, Bookmark, Euro, Activity, Warehouse as GreenhouseIcon, Sun, TrendingUp, TrendingDown, History } from 'lucide-react';
+import { Lock, ArrowRight, ArrowUpRight, PackagePlus, Sprout, FolderTree, Repeat2, Receipt, ClipboardCheck, Boxes, Bookmark, Euro, Activity, Warehouse as GreenhouseIcon, Sun, TrendingUp, TrendingDown, History, Truck, Ship } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { n, eur, date, OP_LABEL, REASON_LABEL, monthLabel, plural, lotsPlants } from '../lib/format';
 import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx, Button, useAction, useToast } from '../components/ui';
@@ -333,6 +333,29 @@ function PotFixRow({ lot, onDone }: { lot: any; onDone: () => void }) {
   );
 }
 
+/** Contatori del parco macchine (PM §6.3) e di DDT e spedizioni (DDT §6.1): solo per chi ha i permessi, solo se c'è qualcosa */
+function HomeAlerts({ fleet, ddt }: { fleet?: any; ddt?: any }) {
+  const items: { to: string; icon: ReactNode; title: string; text: string; urgent: boolean }[] = [];
+  if (fleet && (fleet.scadute || fleet.preavviso || fleet.urgenti || fleet.fermi))
+    items.push({ to: '/parco-macchine/scadenze', icon: <Truck size={18} />, urgent: fleet.scadute > 0 || fleet.urgenti > 0, title: 'Parco macchine',
+      text: [fleet.scadute && `${fleet.scadute} scadut${fleet.scadute === 1 ? 'o' : 'i'}`, fleet.preavviso && `${fleet.preavviso} in preavviso`, fleet.urgenti && `${fleet.urgenti} intervent${fleet.urgenti === 1 ? 'o urgente' : 'i urgenti'}`, fleet.fermi && `${fleet.fermi} mezz${fleet.fermi === 1 ? 'o fermo' : 'i fermi'}`].filter(Boolean).join(' · ') });
+  if (ddt && (ddt.scaduti || ddt.avvisi))
+    items.push({ to: '/spedizioni/scadenze', icon: <Ship size={18} />, urgent: ddt.scaduti > 0, title: 'DDT e spedizioni',
+      text: [ddt.scaduti && `${ddt.scaduti} scadut${ddt.scaduti === 1 ? 'o' : 'i'}`, ddt.avvisi && `${ddt.avvisi} in arrivo`].filter(Boolean).join(' · ') });
+  if (!items.length) return null;
+  return (
+    <div className="mb-5 grid gap-3 md:grid-cols-2">
+      {items.map((i) => (
+        <Link key={i.to} to={i.to} className={cx('flex items-center gap-3 rounded-[20px] px-4 py-3.5 shadow-[var(--shadow-card)] transition-colors', i.urgent ? 'bg-rust-soft hover:bg-rust-soft/70' : 'bg-amber-soft hover:bg-amber-soft/70')}>
+          <span className={cx('grid h-9 w-9 place-items-center rounded-full bg-white', i.urgent ? 'text-rust' : 'text-amber')}>{i.icon}</span>
+          <span className="min-w-0 flex-1"><span className="block text-[13.5px] font-bold">{i.title}</span><span className="block text-[12.5px] text-ink-2">{i.text}</span></span>
+          <ArrowRight size={16} className="text-ink-3" />
+        </Link>
+      ))}
+    </div>
+  );
+}
+
 export default function Dashboard() {
   const { user, can } = useAuth();
   const { data, error, loading } = useFetch<any>('/dashboard');
@@ -392,6 +415,7 @@ export default function Dashboard() {
 
       {/* Numeri e andamento */}
       <SectionTitle title="Come sta andando" sub="Numeri di oggi e movimenti degli ultimi 12 mesi." />
+      <HomeAlerts fleet={d.fleet} ddt={d.ddt} />
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Stat icon={<Boxes size={18} />} label="Lotti aperti" value={n(d.totals.open_lots)} sub={`${d.totals.articles} articoli attivi`} />
         <Stat icon={<Bookmark size={18} />} label="Pezzi prenotati" value={n(d.totals.reserved)} sub="su prenotazioni attive" />

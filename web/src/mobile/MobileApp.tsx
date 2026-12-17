@@ -39,7 +39,7 @@ const ACTIONS = [
 function HomeScreen() {
   const { user, can, logout } = useAuth();
   return (
-    <Screen title="FS Gestionale · in serra" back={null}>
+    <Screen title="SFsolution · in serra" back={null}>
       <div className="hero-bg mb-4 rounded-[22px] p-4">
         <div className="text-[22px] font-extrabold leading-tight tracking-[-0.02em]">Ciao {user?.full_name.split(' ')[0]}</div>
         <p className="mt-1 text-[13px] text-ink-2">Cosa hai fatto in serra? Ogni operazione aggiorna subito il magazzino, come dal computer.</p>

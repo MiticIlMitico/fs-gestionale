@@ -212,7 +212,7 @@ const pdfText = (v: string) => v.normalize('NFC').replace(/[−‐‑]/g, '-').r
 export async function registerPdf(db: DB, user: User, q: RegisterQuery) {
   const d = registerData(db, user, q);
   const M = 32;
-  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margins: { top: M, bottom: M, left: M, right: M }, bufferPages: true, info: { Title: TITLE, Author: 'FS Gestionale' } });
+  const doc = new PDFDocument({ size: 'A4', layout: 'landscape', margins: { top: M, bottom: M, left: M, right: M }, bufferPages: true, info: { Title: TITLE, Author: 'SFsolution Gestionale' } });
   const chunks: Buffer[] = [];
   const done = new Promise<Buffer>((resolve, reject) => {
     doc.on('data', (c: Buffer) => chunks.push(c));
@@ -342,7 +342,7 @@ export async function registerPdf(db: DB, user: User, q: RegisterQuery) {
     doc.page.margins.bottom = 0; // altrimenti il piè di pagina aprirebbe una pagina nuova
     const fy = doc.page.height - M - 8;
     doc.font('Helvetica').fontSize(7.5).fillColor(GREY);
-    doc.text(pdfText(`Creato il ${csvDate(today())} da ${user.full_name} con FS Gestionale${d.incomplete ? ` · ${d.incomplete} ${d.incomplete === 1 ? 'trattamento con dati mancanti' : 'trattamenti con dati mancanti'}` : ''}`), M, fy, { width: W * 0.8, lineBreak: false });
+    doc.text(pdfText(`Creato il ${csvDate(today())} da ${user.full_name} con SFsolution Gestionale${d.incomplete ? ` · ${d.incomplete} ${d.incomplete === 1 ? 'trattamento con dati mancanti' : 'trattamenti con dati mancanti'}` : ''}`), M, fy, { width: W * 0.8, lineBreak: false });
     doc.text(`Pagina ${i + 1} di ${pages.count}`, M + W * 0.8, fy, { width: W * 0.2, align: 'right', lineBreak: false });
   }
   doc.end();

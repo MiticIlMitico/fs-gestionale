@@ -12,7 +12,7 @@
 |---|---|---|
 | Formato | 10×5 cm, fisso nel codice (`h-[5cm] w-[10cm]`) | `web/src/components/LotActions.tsx`, `LabelCard` |
 | Contenuto | sede, codice lotto senza prefisso in grande, codice e descrizione articolo, data di nascita, origine, codice completo in piccolo | `LabelCard` |
-| Codice a barre | nessuno (la specifica §4.4 dice «Non si usano QR o codici a barre») | `docs/specifiche-magazzino.md` §4.4 |
+| Codice a barre | nessuno (la specifica §4.4 dice «Non si usano QR o codici a barre») | `docs/specifiche/specifiche-magazzino.md` §4.4 |
 | Stampa | dal browser: `window.print()` con un foglio di stile di stampa (`@page { margin: 8mm }`), copie da 1 a 50 per lotto | `LabelModal`, `web/src/index.css` |
 | Traccia sul server | **nessuna**: la stampa avviene solo nel browser, il server non sa che è stata fatta | — |
 | Magazzino «etichette» | esiste già, gestito «a pezzo» (giacenza contata per sede, acquisti, distribuzione, rettifiche) | `server/services/materials.ts` |
@@ -91,7 +91,7 @@ Da chiedere all'azienda. In generale (da verificare con il fornitore delle etich
 - se l'azienda ha già **lettori laser** → **Code 128** con il codice lotto;
 - se un cliente chiede l'EAN → **EAN-13** aggiuntivo solo sul suo modello.
 
-Nota: leggere un codice con la fotocamera **dal browser** richiede che il gestionale sia servito in **HTTPS** (vedi `docs/analisi-scalabilita.md`). Senza HTTPS si può comunque usare un lettore esterno (Bluetooth/USB) che «scrive» il codice come una tastiera nella casella di ricerca.
+Nota: leggere un codice con la fotocamera **dal browser** richiede che il gestionale sia servito in **HTTPS** (vedi `docs/analisi/analisi-scalabilita.md`). Senza HTTPS si può comunque usare un lettore esterno (Bluetooth/USB) che «scrive» il codice come una tastiera nella casella di ricerca.
 
 ### 3.3 Impatto sulla specifica
 

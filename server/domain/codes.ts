@@ -1,4 +1,4 @@
-// Regole sui codici: R1–R8 (docs/specifiche-magazzino.md §2, §3, §8.4)
+// Regole sui codici: R1–R8 (docs/specifiche/specifiche-magazzino.md §2, §3, §8.4)
 
 export const LOT_CODE_RE = /^IT-\d{3}-\d{4}-\d{3,4}(-[A-HJ-NP-Z1-9]+)?$/; // R1
 export const ARTICLE_CODE_RE = /^[VC]\d{2}(V\d)?-[A-Z]{6}(-[A-Z]{2})?$/; // R8

@@ -2,7 +2,7 @@ import { useState, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { showWelcomeAgain } from '../components/Welcome';
 import {
-  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Droplets, Split,
+  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Droplets, Split, Gauge, Ship, Wrench,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { cx } from '../components/ui';
@@ -102,6 +102,26 @@ const TASKS: Task[] = [
     ],
   },
   {
+    icon: Gauge, title: 'Ho letto il contatore di un mezzo', when: 'Almeno una volta al mese, e a ogni rifornimento o intervento.', to: '/parco-macchine', cta: 'Apri il Parco macchine', perm: 'mezzi_letture',
+    steps: ['Apri il mezzo dall\'elenco e premi «Lettura».', 'Scrivi data e valore (km o ore). Se il salto sembra troppo grande il programma chiede conferma.', 'Se una voce del piano di manutenzione entra in preavviso, nasce da sola tra gli «Interventi da fare».', 'Una lettura sbagliata non si cancella: si storna con il motivo e se ne inserisce una giusta.'],
+  },
+  {
+    icon: Wrench, title: 'Un mezzo si è guastato o è stato riparato', when: 'Appena succede.', to: '/parco-macchine/scadenze', cta: 'Apri Scadenze e manutenzioni', perm: 'mezzi_guasti',
+    steps: ['Dalla scheda del mezzo premi «Guasto»: descrizione, priorità e, se serve, «il mezzo è fermo».', 'A lavoro finito premi «Intervento fatto»: lettura, lavori, officina, voci del piano eseguite e interventi da fare che si chiudono.', 'Il costo si collega dopo, dalla fattura dell\'officina in Spese.'],
+  },
+  {
+    icon: Receipt, title: 'È arrivata una fattura del gasolio, dell\'officina o l\'assicurazione', when: 'Quando arriva il documento.', to: '/parco-macchine/spese', cta: 'Apri le Spese dei mezzi', perm: 'spese_documenti',
+    steps: ['Fattura elettronica: «Importa fatture XML» e scegli i file (.xml, .p7m o uno .zip). La stessa fattura non entra due volte.', 'Ricevute e avvisi: «Documento a mano».', 'Apri il documento e assegna ogni riga a un mezzo (o dividila su più mezzi), oppure segnala «non parco macchine». Se la riga contiene una targa il mezzo è già proposto.', 'Per assicurazione o bollo indica il periodo di competenza: la spesa si divide sui mesi.'],
+  },
+  {
+    icon: FileText, title: 'Devo registrare un DDT', when: 'Per ogni DDT emesso o ricevuto, con il PDF.', to: '/ddt', cta: 'Apri il Registro DDT', perm: 'ddt',
+    steps: ['«Registra DDT»: direzione, causale, numero, data, controparte, righe con i lotti e il PDF.', 'Il DDT di vendita non scala la giacenza: a fine mese spunta i DDT dello stesso cliente e premi «Fattura in Vendite».', 'Il DDT di trasferimento tra sedi esegue anche il trasferimento in magazzino.', 'Per le piante arrivate da un fornitore usa «Arrivo merce» con la spunta «Registra il DDT»: lotti e DDT in un passaggio.'],
+  },
+  {
+    icon: Ship, title: 'Spedisco piante all\'estero', when: 'Prima di ogni spedizione fuori Italia.', to: '/spedizioni', cta: 'Apri Spedizioni estero', perm: 'fascicoli',
+    steps: ['Crea il fascicolo: paese, cliente, vettore, partenza prevista, e collega i DDT.', 'Il programma elenca i documenti che servono per quel paese, prima e dopo la partenza (regola valida alla data di partenza).', 'Segna ogni documento come ricevuto, con il file. Se uno non serve, «Non serve» con il motivo.', 'Alla partenza e all\'arrivo registra le date: le scadenze dei documenti di prova partono da lì e compaiono in «Scadenze DDT».'],
+  },
+  {
     icon: Calculator, title: 'Voglio sapere quanto costa una pianta', when: 'Per fare i prezzi.', to: '/costi', cta: 'Apri Costi', perm: 'vedi_costi',
     steps: ['Inserisci per sede le spese di luce, acqua e manodopera con il mese di competenza (una bolletta di due mesi: periodo da–a). Quelle in arrivo come «prevista».', 'A mese finito premi "Ripartisci": le spese sostenute si dividono sui lotti presenti in base a pezzi × giorni di presenza.', 'Nella scheda di ogni lotto trovi costo accumulato e costo per pianta (acquisto + vasi + quota spese).'],
   },
@@ -148,7 +168,7 @@ export default function Guide() {
     <div className="mx-auto max-w-[1100px] px-4 pb-12 pt-2 sm:px-6 lg:px-8">
       <section className="hero-bg rounded-[28px] p-6 shadow-[var(--shadow-card)] sm:p-8">
         <div className="inline-flex items-center gap-2 rounded-full bg-white/60 px-3 py-1 text-[12px] font-semibold text-ink-2"><BookOpen size={14} /> Guida</div>
-        <h1 className="mt-3 text-[30px] font-extrabold leading-tight tracking-[-0.03em] sm:text-[36px]">Come si usa FS Gestionale</h1>
+        <h1 className="mt-3 text-[30px] font-extrabold leading-tight tracking-[-0.03em] sm:text-[36px]">Come si usa SFsolution</h1>
         <p className="mt-2 max-w-2xl text-[14px] leading-relaxed text-ink-2">
           Il programma segue ogni gruppo di piante dall'arrivo (o dalla talea) fino alla vendita: dove si trova, quante piante ci sono, cosa è successo e quanto è costato.
           Non devi mai scrivere a mano la giacenza: la calcola il programma da quello che registri.

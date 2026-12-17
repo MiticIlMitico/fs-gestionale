@@ -9,6 +9,8 @@ import {
   lotPotProblem, compatiblePots,
 } from './core.js';
 import { duePlans } from './phyto.js';
+import { fleetHomeCounter } from './fleet.js';
+import { ddtHomeCounter } from './shipments.js';
 
 const daysBetween = (a: string, b: string) => Math.max(0, Math.round((Date.parse(b) - Date.parse(a)) / 86400000));
 const todayIso = () => new Date().toISOString().slice(0, 10);
@@ -361,6 +363,9 @@ export function dashboard(db: DB, user: User) {
     areas, week,
     // Fase 4: trattamenti programmati scaduti o entro 7 giorni (solo per chi ha il permesso)
     phyto_due: can(user, 'fitosanitario') ? duePlans(db) : null,
+    // Parco macchine (PM §6) e registro DDT (§6.1): contatori per la home, solo per chi li vede
+    fleet: fleetHomeCounter(db, user),
+    ddt: ddtHomeCounter(db, user),
     sites, scraps_by_reason: scrapsByReason, monthly: monthlyFull, trend, blocked, reservations, repot, recent, stock_value: value,
     totals: {
       open_lots: Number(one(db, 'SELECT COUNT(*) c FROM lots WHERE closed = 0 AND cancelled = 0').c),

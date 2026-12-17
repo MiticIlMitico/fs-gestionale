@@ -26,7 +26,7 @@ export function WelcomeCard() {
     <section aria-labelledby="welcome-title" className="rise mb-6 rounded-[28px] bg-night p-5 text-white shadow-[var(--shadow-card)] sm:p-6">
       <div className="flex items-start gap-4">
         <div className="min-w-0 flex-1">
-          <h2 id="welcome-title" className="text-[19px] font-extrabold tracking-[-0.02em]">Benvenuto in FS Gestionale</h2>
+          <h2 id="welcome-title" className="text-[19px] font-extrabold tracking-[-0.02em]">Benvenuto in SFsolution</h2>
           <p className="mt-0.5 text-[13.5px] text-[#b9c1ba]">Ecco i {steps.length === 5 ? 'cinque gesti' : 'gesti'} che userai più spesso. Tocca un riquadro per andare alla pagina giusta.</p>
         </div>
         <button onClick={close} className="shrink-0 rounded-full p-2 text-[#b9c1ba] hover:bg-white/10 hover:text-white focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-lime/50" aria-label="Chiudi la scheda di benvenuto"><X size={18} /></button>

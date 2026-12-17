@@ -15,6 +15,8 @@ const VOCI: Series[] = [
   { key: 'acqua', label: 'Acqua', color: '#3a6fb5' },
   { key: 'manodopera', label: 'Manodopera', color: '#3f8a55' },
   { key: 'altro', label: 'Altro', color: '#9b6bc0' },
+  // Parco macchine: arriva dalla chiusura trimestrale, non si inserisce a mano (PM-R25). Colore verificato per daltonismo contro gli altri quattro
+  { key: 'mezzi', label: 'Mezzi', color: '#1f4e5f' },
 ];
 // Sedi: verde acqua / arancio / indaco, validate su tutte le coppie (servono anche per le linee), contrasto ≥ 3:1
 const SITE_COLORS = ['#1a9a8e', '#c9682c', '#5a4fcf'];
@@ -672,7 +674,7 @@ function NewCost({ sites, defaultSite, month, onClose, onDone }: { sites: { code
       footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" icon={<Plus size={15} />} loading={act.busy} onClick={save}>Salva spesa</Button></>}>
       <div className="grid gap-4 sm:grid-cols-2">
         <Field label="Sede" required><Select value={f.site_code} onChange={(e) => set({ site_code: e.target.value })}>{sites.map((s) => <option key={s.code}>{s.code}</option>)}</Select></Field>
-        <Field label="Voce" required><Select value={f.voce} onChange={(e) => set({ voce: e.target.value })}>{VOCI.map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}</Select></Field>
+        <Field label="Voce" required><Select value={f.voce} onChange={(e) => set({ voce: e.target.value })}>{VOCI.filter((v) => v.key !== 'mezzi').map((v) => <option key={v.key} value={v.key}>{v.label}</option>)}</Select></Field>
         <fieldset className="relative sm:col-span-2">
           <legend className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Stato<span aria-hidden="true" className="ml-0.5 text-rust">*</span><span className="sr-only"> (obbligatorio)</span></legend>
           <div className="grid grid-cols-2 gap-2">

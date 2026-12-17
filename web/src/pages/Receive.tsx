@@ -6,9 +6,11 @@ import { api } from '../lib/api';
 import { n, today, eur } from '../lib/format';
 import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, InfoBox, cx, RequiredNote } from '../components/ui';
 import { PrintAfter, PotPicker, defaultPotFor } from '../components/LotActions';
+import { FilePick, Uploaded } from '../components/files';
+import { Checkbox } from '../components/ui';
 
-interface Row { article_code: string; qty: string; unit_price: string; pot: string; mode: 'single' | 'split'; allocations: { location: string; qty: string }[] }
-const emptyRow = (): Row => ({ article_code: '', qty: '', unit_price: '', pot: '', mode: 'single', allocations: [{ location: '', qty: '' }] });
+interface Row { article_code: string; qty: string; unit_price: string; pot: string; passport: string; mode: 'single' | 'split'; allocations: { location: string; qty: string }[] }
+const emptyRow = (): Row => ({ article_code: '', qty: '', unit_price: '', pot: '', passport: '', mode: 'single', allocations: [{ location: '', qty: '' }] });
 
 // RIC-1: una frase sotto ciascuna scelta
 const MODES = {
@@ -44,6 +46,12 @@ export default function Receive() {
   const [rows, setRows] = useState<Row[]>([emptyRow()]);
   const [preview, setPreview] = useState<string[]>([]);
   const [created, setCreated] = useState<any[] | null>(null);
+  // Registro DDT (DDT-R1): il DDT del fornitore si registra insieme all'arrivo, con il PDF
+  const [withDdt, setWithDdt] = useState(can('ddt'));
+  const [pdf, setPdf] = useState<Uploaded | null>(null);
+  const [transportBy, setTransportBy] = useState('mittente');
+  const [carrier, setCarrier] = useState('');
+  const [packages, setPackages] = useState('');
   const dests = useDestinations(site);
   const { busy, error, run } = useAction();
   const { flash, cls } = useFlash();
@@ -58,10 +66,13 @@ export default function Receive() {
 
   const submit = () =>
     run(async () => {
-      const r = await api('/ops/receive', {
+      if (withDdt && !pdf) throw new Error('Allega il PDF del DDT del fornitore, oppure togli la spunta «Registra il DDT»');
+      const r = await api<any>(withDdt ? '/ddt/receive' : '/ops/receive', {
         body: {
           date, site_code: site, supplier, document: doc, notes,
+          ddt: withDdt ? { pdf_url: pdf!.url, transport_by: transportBy, carrier_name: transportBy === 'vettore' ? carrier : undefined, packages, transport_start: date } : undefined,
           rows: rows.map((r) => ({
+            passport_code: r.passport || null,
             article_code: r.article_code, qty: Number(r.qty), unit_price: r.unit_price === '' ? null : Number(r.unit_price), pot_material_id: r.pot ? Number(r.pot) : null, mode: r.mode,
             allocations: (r.mode === 'single' && r.allocations.length === 1 ? [{ ...r.allocations[0], qty: r.qty }] : r.allocations).map((a) => ({ location_id: Number(a.location), qty: Number(a.qty) })),
           })),
@@ -81,6 +92,7 @@ export default function Receive() {
           setCreated(null);
           setRows([emptyRow()]);
           setDoc('');
+          setPdf(null);
         }}
       />
     );
@@ -111,6 +123,18 @@ export default function Receive() {
           <Field label="DDT fornitore" required><Input value={doc} placeholder="es. DDT 1234/26" onChange={(e) => setDoc(e.target.value)} /></Field>
           <datalist id="suppliers">{meta?.suppliers.map((s) => <option key={s} value={s} />)}</datalist>
         </div>
+        {can('ddt') && (
+          <div className="mt-4 rounded-2xl bg-paper p-4">
+            <Checkbox checked={withDdt} onChange={setWithDdt} label={<><b>Registra il DDT</b> nel registro, con il PDF</>} />
+            {withDdt && (
+              <div className="mt-3 grid grid-cols-2 gap-3 md:grid-cols-4">
+                <Field label="PDF del DDT" required className="col-span-2"><FilePick value={pdf} onChange={setPdf} label="Allega il PDF o la scansione" /></Field>
+                <Field label="Trasporto a cura"><Select value={transportBy} onChange={(e) => setTransportBy(e.target.value)}><option value="mittente">Mittente</option><option value="destinatario">Destinatario</option><option value="vettore">Vettore</option></Select></Field>
+                {transportBy === 'vettore' ? <Field label="Vettore"><Input value={carrier} onChange={(e) => setCarrier(e.target.value)} /></Field> : <Field label="Colli"><Input value={packages} onChange={(e) => setPackages(e.target.value)} /></Field>}
+              </div>
+            )}
+          </div>
+        )}
       </Card>
 
       <div className="mt-4 space-y-3">
@@ -133,6 +157,7 @@ export default function Receive() {
                 <Field label="Pezzi arrivati" required className="md:col-span-2"><Input type="number" min={1} value={r.qty} onChange={(e) => upd(i, { qty: e.target.value })} /></Field>
                 <Field label="Prezzo €/pz" className="md:col-span-2"><Input type="number" step="0.001" min={0} value={r.unit_price} onChange={(e) => upd(i, { unit_price: e.target.value })} /></Field>
                 <PotPicker className="col-span-2 md:col-span-4" articleCode={r.article_code} value={r.pot} onChange={(v) => setRows((rs) => rs.map((x, j) => (j === i ? { ...x, pot: v } : x)))} />
+                {withDdt && <Field label="Codice passaporto" hint="Dal DDT o dall'etichetta del fornitore" className="col-span-2 md:col-span-4"><Input value={r.passport} onChange={(e) => upd(i, { passport: e.target.value })} /></Field>}
               </div>
               {a && <div className="mt-2 text-[12px] text-ink-3">{a.description}{can('vedi_costi') && r.qty && r.unit_price ? ` · valore ${eur(Number(r.qty) * Number(r.unit_price))}` : ''}</div>}
 

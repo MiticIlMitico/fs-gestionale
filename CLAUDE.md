@@ -1,7 +1,7 @@
 # FS Gestionale
 
 Gestionale vivaio: anagrafica articoli, lotti, magazzino digitale, costi di produzione.
-La fonte di verità del dominio è `docs/specifiche-magazzino.md` (regole R1–R27, test T1–T16): leggerla prima di toccare la logica.
+La fonte di verità del dominio è `docs/specifiche/specifiche-magazzino.md` (regole R1–R27, test T1–T16): leggerla prima di toccare la logica.
 
 - Stack: Node ≥ 22 con `node:sqlite`, Express 5, tsx; React 19 + Vite + Tailwind 4. Nessun ORM.
 - Regole pure in `server/domain`, operazioni in `server/services` (sempre dentro `tx`). Ogni operazione crea una riga `operations` e movimenti; mai UPDATE/DELETE su movimenti o costi: si storna.
@@ -23,3 +23,6 @@ La fonte di verità del dominio è `docs/specifiche-magazzino.md` (regole R1–R
 - Attività (`services/fieldEvents.ts`, `domain/fieldEvents.ts`): concimazione, irrigazione, operazione. Non toccano piante, giacenze né costi; i lotti sono quelli presenti nella serra quel giorno; si stornano solo dal quaderno. Rinvasi e talee si leggono dal magazzino (`stockJobs`), non si riscrivono. I concimi si creano anche con il permesso `fitosanitario`.
 - Export del registro (`phytoRegister.ts`): PDF, Excel, CSV e JSON per periodo, sede, serra e coltura; colonne di Excel e CSV in un solo elenco (`columns`); le quantità si sommano solo nel foglio dei totali (nel dettaglio si ripetono per lotto). Le attività sono in Excel (un foglio per tipo), PDF e JSON; il CSV ha solo i trattamenti.
 - Documenti di vendita (`/documenti-vendita`): elenco DDT e fatture, export CSV, collegamento DDT → fattura differita (`invoice_ref`, solo annotazione in `change_log`). Niente importi né IVA finché non decide il commercialista (`unit_price` predisposto, non usato).
+- Parco macchine (`docs/specifiche/specifiche-parco-macchine.md`, regole PM-R1–R29, test PM-T1–T19 in `fleet.test.ts`): `domain/fleet.ts`, `services/fleet.ts` (mezzi, letture, piani, scadenze), `expenses.ts` (documenti, import XML con `domain/fatturapa.ts`, righe assegnate), `fleetCosts.ts` (mesi, confronto, trimestri). Le righe di costo non si cambiano: si stornano. La voce `mezzi` dei costi indiretti nasce solo dalla conferma trimestrale, mai a mano.
+- Registro DDT (`docs/specifiche/specifiche-registro-ddt.md`, regole DDT-R1–R22, test DDT-T1–T19 in `ddt.test.ts`): `domain/ddt.ts`, `services/ddt.ts`, `services/shipments.ts`. Il DDT di vendita non muove la giacenza (la fattura da Vendite sì, con `ddt_ids`); il trasferimento sì. Le regole per paese hanno un periodo e non si sovrappongono; le cambia solo l'amministratore.
+- Anagrafica comune `parties` (`services/parties.ts`) con ruoli fornitore, cliente, vettore, spedizioniere. File caricati con `POST /files`, allegati in `attachments`. Rotte di questi settori in `server/routesFleetDdt.ts`; dati demo in `seedFleetDdt.ts`.

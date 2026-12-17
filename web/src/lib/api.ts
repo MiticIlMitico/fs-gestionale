@@ -72,3 +72,17 @@ export async function apiDownload(path: string, query: Record<string, any>, fall
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
 }
+
+/** Carica un file qualsiasi ammesso dal server (PDF, immagini, XML, p7m, zip) e ne restituisce l'indirizzo */
+export async function uploadFile(file: File): Promise<{ url: string; ext: string; name: string; size: number }> {
+  if (file.size > 20 * 1024 * 1024) throw new Error('File troppo grande (max 20 MB)');
+  const dataUrl = await readDataUrl(file);
+  return api('/files', { body: { data_url: dataUrl, name: file.name } });
+}
+export const readDataUrl = (file: File) =>
+  new Promise<string>((resolve, reject) => {
+    const r = new FileReader();
+    r.onload = () => resolve(String(r.result));
+    r.onerror = () => reject(new Error('Lettura del file non riuscita'));
+    r.readAsDataURL(file);
+  });

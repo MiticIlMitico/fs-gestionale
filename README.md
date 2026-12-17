@@ -1,7 +1,7 @@
 # FS Gestionale — lotti, magazzino e costi di produzione
 
 Prima bozza funzionante in locale del gestionale descritto in
-[`docs/specifiche-magazzino.md`](docs/specifiche-magazzino.md) (copia del documento originale nella radice).
+[`docs/specifiche/specifiche-magazzino.md`](docs/specifiche/specifiche-magazzino.md) (l'originale è in `docs/specifiche/originali/`), con i settori parco macchine e registro DDT. Indice dei documenti: [`docs/README.md`](docs/README.md).
 
 ## Avvio
 
@@ -57,4 +57,6 @@ cosa fa ogni sezione, in parole semplici. Ogni pagina ha inoltre il riquadro «C
   - **Export** in PDF, Excel, CSV e JSON, da data a data, filtrabile per sede, serra e coltura. Il JSON è un formato del gestionale, non il tracciato AGEA/SIAN.
   - Il programma aiuta a tenere il registro, ma non certifica la conformità alla normativa.
 - **Documenti di vendita** (permesso `vendite`): elenco di DDT e fatture emessi da Vendite con filtri per periodo, cliente e tipo, export CSV per Excel (separatore `;`, BOM UTF-8) e collegamento di più DDT dello stesso cliente a una **fattura differita**, anche esterna (`invoice_ref`, solo anagrafico, con storia in `change_log`). Niente importi né IVA per ora: la colonna facoltativa `unit_price` sulle righe è pronta ma non usata.
+- **Parco macchine** (`/parco-macchine`, specifica `docs/specifiche/specifiche-parco-macchine.md`): mezzi (`MZ-001`) e attrezzature (`AT-001`) con sede, stato e storico; un contatore a km o a ore con letture, storno e sostituzione; piano di manutenzione (scade al primo tra unità e mesi), interventi da fare, guasti e interventi fatti; scadenze con rinnovo; spese da fattura elettronica XML (anche `.p7m` e `.zip`, una sola volta per documento), documenti a mano e spese senza documento con causale; ogni riga va a uno o più mezzi o è «non parco macchine». Costi mese per mese per competenza o per data del documento, €/km o €/ora, consumi, export Excel e PDF; a trimestre chiuso il totale di ogni sede diventa la voce **Mezzi** dei costi indiretti (si riapre o si sposta una spesa arrivata tardi). Permessi `mezzi_*` e `spese_*`.
+- **Registro DDT e spedizioni estero** (`/ddt`, `/spedizioni`, specifica `docs/specifiche/specifiche-registro-ddt.md`): ogni DDT emesso o ricevuto con PDF, causale e righe sui lotti; il DDT di vendita non scala la giacenza, lo fa la fattura da Vendite (anche di più DDT dello stesso cliente); il DDT di trasferimento tra sedi esegue il trasferimento in magazzino; l'arrivo merce registra anche il DDT del fornitore. Annullo con motivo, contestazione, conservazione 10 anni. Per l'estero, fascicolo `SP-anno-numero` con i documenti richiesti dalla **regola del paese** valida alla partenza (UE, Regno Unito prima e dopo il 1° marzo 2028), controllo prima della partenza, scadenze dopo l'arrivo, export per il commercialista. Anagrafica comune di clienti, fornitori, vettori e spedizionieri (`/anagrafiche`).
 - Scelta nota: gli scarti lasciano il loro costo sulle piante sopravvissute (§5.4).

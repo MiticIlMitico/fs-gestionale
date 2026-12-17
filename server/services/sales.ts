@@ -10,6 +10,7 @@ import {
 } from './core.js';
 import { reverseOp } from './ops.js';
 import { waitingUntil } from './phytoLabel.js';
+import { markInvoicedBySale, releaseSale } from './ddt.js';
 
 /** Funzione 1 per il settore vendite: lotti disponibili per articolo */
 export function availableLots(db: DB, articleCode: string) {
@@ -38,7 +39,7 @@ export interface SaleLine {
 export function issueSale(
   db: DB,
   user: User,
-  inp: { doc_type: 'DDT' | 'Fattura'; number: string; date: string; customer: string; lines: SaleLine[] },
+  inp: { doc_type: 'DDT' | 'Fattura'; number: string; date: string; customer: string; lines: SaleLine[]; ddt_ids?: number[] },
 ) {
   requirePerm(user, 'vendite');
   const date = checkDate(inp.date);
@@ -86,6 +87,8 @@ export function issueSale(
         lotsTouched.add(lot.id);
       }
     });
+    // Fatturazione dei DDT del registro: passano a «fatturato» (Registro DDT §2.3)
+    if (inp.ddt_ids?.length) markInvoicedBySale(db, user, inp.ddt_ids.map(Number), { id: docId, doc_type: inp.doc_type === 'Fattura' ? 'Fattura' : 'DDT', number: inp.number.trim(), date });
     return { doc_id: docId, op_id: opId, warnings: waiting, closed_lots: refreshClosedMany(db, lotsTouched) };
   });
 }
@@ -100,6 +103,7 @@ export function cancelSale(db: DB, user: User, docId: number, reason: string) {
     if (doc.invoice_ref) fail(`${docLabel(doc)} è collegato alla fattura ${doc.invoice_ref}: scollegalo prima di annullarlo (Documenti di vendita)`);
     const r = reverseOp(db, user, doc.op_id, reason || `Annullamento ${doc.doc_type} ${doc.number}`, true);
     run(db, "UPDATE sales_docs SET status = 'annullato', cancel_op_id = ? WHERE id = ?", r.op_id, docId);
+    releaseSale(db, user, docId);
     return r;
   });
 }

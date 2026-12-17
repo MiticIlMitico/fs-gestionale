@@ -419,7 +419,7 @@ Questa sezione riassume il documento in una forma pensata per chi sviluppa, anch
 
 ### 8.1 Come usare questo documento con Claude
 
-- Salvare il documento nel repository come `docs/specifiche-magazzino.md` e citarlo nel file `CLAUDE.md` del progetto, ad esempio: "Le regole del magazzino sono in docs/specifiche-magazzino.md. Rispettale e cita il numero della regola (R1, R2…) nei test che la verificano."
+- Salvare il documento nel repository come `docs/specifiche/specifiche-magazzino.md` e citarlo nel file `CLAUDE.md` del progetto, ad esempio: "Le regole del magazzino sono in docs/specifiche/specifiche-magazzino.md. Rispettale e cita il numero della regola (R1, R2…) nei test che la verificano."
 - Lavorare per fasi (§8.6). Per ogni fase chiedere a Claude prima un piano, poi i test delle regole e dei casi di prova (§8.5), poi il codice.
 - Tenere i calcoli (codice lotto, giacenza, quadrature, costi) in funzioni separate dall'interfaccia, ciascuna con i suoi test.
 - Se una regola cambia, si aggiorna prima questo documento e poi il codice.

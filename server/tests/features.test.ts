@@ -1,4 +1,4 @@
-// Una prova per ogni funzionalità di docs/specifiche-magazzino.md non già coperta da rules.test.ts
+// Una prova per ogni funzionalità di docs/specifiche/specifiche-magazzino.md non già coperta da rules.test.ts
 import { describe, it, expect, beforeEach } from 'vitest';
 import { openDb, DB, one, all, insert } from '../db.js';
 import { seedBase } from '../seed.js';

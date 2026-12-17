@@ -1,6 +1,6 @@
 # Analisi: codici sede, più aziende, uso in rete
 
-> **Solo analisi, niente da sviluppare ora** (`docs/prompt-modifiche-dopo-test.md` §7). Fonti: `docs/recap-test-gestionale.md` §6 (punti 1 e 6) e trascrizione della chiamata, `docs/specifiche-magazzino.md` §2, codice attuale.
+> **Solo analisi, niente da sviluppare ora** (`docs/prompt-modifiche-dopo-test.md` §7). Fonti: `docs/recap-test-gestionale.md` §6 (punti 1 e 6) e trascrizione della chiamata, `docs/specifiche/specifiche-magazzino.md` §2, codice attuale.
 >
 > Legenda: **verificato** = controllato nel codice o nei documenti; **da chiedere** = dipende dall'azienda o da un consulente; i costi sono **stime indicative** (ordini di grandezza), non preventivi.
 
@@ -134,7 +134,7 @@ Questi numeri servono solo a confrontare le opzioni; prima di qualunque acquisto
 **Indispensabile**
 1. **Password vere**: niente utenti demo; creare l'amministratore al primo avvio con una password scelta (oggi `seedBase` lo crea con la password demo). Regole minime di lunghezza.
 2. **Avvio senza dati demo** in produzione (oggi bisogna ricordarsi `NO_DEMO=1`).
-3. **HTTPS** per qualunque accesso che non sia sullo stesso PC. È necessario anche per usare la fotocamera del telefono dal browser (es. lettura di codici a barre, vedi `docs/analisi-etichette.md`).
+3. **HTTPS** per qualunque accesso che non sia sullo stesso PC. È necessario anche per usare la fotocamera del telefono dal browser (es. lettura di codici a barre, vedi `docs/analisi/analisi-etichette.md`).
 4. **Backup automatici**: copia giornaliera del database fatta in modo sicuro mentre il programma gira (comando SQLite `VACUUM INTO` o API di backup, **non** una semplice copia del file in modalità WAL) + cartella `data/uploads`; almeno una copia **fuori dall'azienda**; **prova di ripristino** periodica.
 5. **Sessioni con scadenza** (es. dopo alcuni giorni di inattività) e **limite ai tentativi** di accesso.
 6. Avvio automatico del servizio e riavvio in caso di errore (servizio di sistema).

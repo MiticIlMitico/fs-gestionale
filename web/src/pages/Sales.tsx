@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useSearchParams } from 'react-router-dom';
 import { Plus, Trash2, Ban, Receipt, Eraser, Wand2 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { useArticles } from '../lib/cache';
@@ -134,6 +134,26 @@ export default function Sales() {
   const { busy, error, run } = useAction();
   const cancelAct = useAction();
   const notifyClosed = useNotifyClosed();
+  // Registro DDT §2.3: fattura differita da uno o più DDT di vendita, con lotti e posizioni già scelti
+  const [params, setParams] = useSearchParams();
+  const [fromDdt, setFromDdt] = useState<{ ids: number[]; labels: string[] } | null>(null);
+  const [prefillError, setPrefillError] = useState<string | null>(null);
+  useEffect(() => {
+    const ids = params.get('ddt');
+    if (!ids) return;
+    api<any>('/ddt/sale-prefill', { query: { ids } })
+      .then(async (p) => {
+        const ls: Line[] = await Promise.all(p.lines.map(async (l: any) => ({
+          article_code: l.article_code, qty: String(l.qty), touched: true,
+          lots: await api('/sales/available', { query: { article: l.article_code } }),
+          alloc: Object.fromEntries(l.allocations.filter((a: any) => a.location_id).map((a: any) => [`${a.lot_id}:${a.location_id}`, String(a.qty)])),
+        })));
+        setHead((h) => ({ ...h, doc_type: 'Fattura', customer: p.customer ?? '', date: p.date }));
+        setLines(ls.length ? ls : [emptyLine()]);
+        setFromDdt({ ids: p.ddt_ids, labels: p.labels });
+      })
+      .catch((e) => setPrefillError(e.message));
+  }, [params]);
   // VEN-2: lo stesso controllo del server, prima dell'invio
   const problems = lines.map((l, i) => (l.article_code && Number(l.qty) > 0 && l.lots ? saleLineMismatch(i + 1, Number(l.qty), assignedOf(l)) : null)).filter(Boolean) as string[];
 
@@ -142,6 +162,7 @@ export default function Sales() {
       const r = await api('/sales/docs', {
         body: {
           ...head,
+          ddt_ids: fromDdt?.ids,
           lines: lines.filter((l) => l.article_code).map((l) => ({
             article_code: l.article_code, qty: Number(l.qty),
             allocations: Object.entries(l.alloc).filter(([, v]) => Number(v) > 0).map(([k, v]) => { const [lot, loc] = k.split(':'); return { lot_id: Number(lot), location_id: Number(loc), qty: Number(v) }; }),
@@ -151,6 +172,7 @@ export default function Sales() {
       notifyClosed(r?.closed_lots, `${head.doc_type} ${head.number} emesso: magazzino scaricato`);
       setHead({ ...head, number: '' });
       setLines([emptyLine()]);
+      if (fromDdt) { setFromDdt(null); setParams({}); toast(`${fromDdt.labels.join(', ')}: fatturat${fromDdt.ids.length === 1 ? 'o' : 'i'}`); }
       docs.reload();
     });
 
@@ -168,6 +190,8 @@ export default function Sales() {
           <li>Se annulli un documento, le piante tornano in giacenza con uno storno.</li>
         </ol>} />
       <InfoBox>Prezzi, listini e documenti fiscali appartengono al settore vendite (fuori da questa fase): qui si registra solo lo scarico del magazzino collegato al documento.</InfoBox>
+      {prefillError && <div className="mt-4"><ErrorBox>{prefillError}</ErrorBox></div>}
+      {fromDdt && <div className="mt-4"><InfoBox tone="leaf">Fattura differita di <b>{fromDdt.labels.join(', ')}</b>: righe, lotti e posizioni vengono dal DDT. All'emissione il magazzino si scarica e il DDT passa a «Fatturato». <button className="font-semibold underline" onClick={() => { setFromDdt(null); setParams({}); setLines([emptyLine()]); }}>Togli</button></InfoBox></div>}
       <Card title="Nuovo documento" className="mt-4">
         <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
           <Field label="Tipo" required><Select value={head.doc_type} onChange={(e) => setHead({ ...head, doc_type: e.target.value })}><option>DDT</option><option>Fattura</option></Select></Field>

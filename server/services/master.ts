@@ -16,7 +16,7 @@ export function createSite(db: DB, user: User, inp: { code: string; name: string
   if (one(db, 'SELECT 1 FROM sites WHERE code = ?', code)) fail('Sede già esistente');
   insert(db, 'sites', { code, name: inp.name?.trim() || code });
 }
-export function updateSite(db: DB, user: User, code: string, inp: { name?: string; archived?: boolean }) {
+export function updateSite(db: DB, user: User, code: string, inp: { name?: string; archived?: boolean; province?: string | null }) {
   requirePerm(user, 'posizioni');
   const s = one(db, 'SELECT * FROM sites WHERE code = ?', code);
   if (!s) fail('Sede non trovata', 404);
@@ -25,6 +25,15 @@ export function updateSite(db: DB, user: User, code: string, inp: { name?: strin
     logChange(db, user, 'sites', code, 'name', s.name, inp.name.trim());
   }
   if (inp.archived != null) run(db, 'UPDATE sites SET archived = ? WHERE code = ?', inp.archived ? 1 : 0, code);
+  // Provincia: serve al registro DDT per sapere se un trasferimento chiede il passaporto delle piante (DDT-R18)
+  if (inp.province !== undefined) {
+    const pr = inp.province?.trim().toUpperCase() || null;
+    if (pr && !/^[A-Z]{2}$/.test(pr)) fail('Provincia: sigla di due lettere, es. PT');
+    if (pr !== (s.province ?? null)) {
+      run(db, 'UPDATE sites SET province = ? WHERE code = ?', pr, code);
+      logChange(db, user, 'sites', code, 'province', s.province, pr);
+    }
+  }
 }
 
 export function createLocation(db: DB, user: User, inp: { site_code: string; parent_id?: number | null; code: string; type?: string; name?: string; sqm?: number }) {

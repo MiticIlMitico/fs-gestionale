@@ -10,7 +10,9 @@ import {
 import { nowIso, addCost, createOp, today } from './core.js';
 
 export const INDIRECT_VOCI = ['luce', 'acqua', 'manodopera', 'altro'];
-export const VOCE_LABEL: Record<string, string> = { luce: 'Luce', acqua: 'Acqua', manodopera: 'Manodopera', altro: 'Altro' };
+export const VOCE_LABEL: Record<string, string> = { luce: 'Luce', acqua: 'Acqua', manodopera: 'Manodopera', altro: 'Altro', mezzi: 'Mezzi' };
+/** La voce «mezzi» nasce solo dalla conferma trimestrale del parco macchine (PM-R25): non si inserisce né si storna da qui */
+const FLEET_VOCE = 'mezzi';
 const MAX_MONTHS = 12;
 
 export function getSetting(db: DB, key: string, def: string) {
@@ -93,6 +95,7 @@ export function settleIndirectCost(db: DB, user: User, id: number, inp: { amount
   requirePerm(user, 'costi_indiretti');
   return tx(db, () => {
     const c = costRow(db, id);
+    if (c.voce === FLEET_VOCE) fail('La voce «Mezzi» arriva dal parco macchine: si cambia da lì');
     if (c.status !== 'prevista' || c.reversal_of) fail('Solo una spesa prevista si può segnare come sostenuta');
     if (isReversed(db, id)) fail('Questa spesa prevista è stata stornata');
     if (replacedBy(db, id)) fail('Questa spesa prevista è già stata segnata come sostenuta');
@@ -111,6 +114,7 @@ export function reverseIndirectCost(db: DB, user: User, id: number, reason?: str
   requirePerm(user, 'costi_indiretti');
   return tx(db, () => {
     const c = costRow(db, id);
+    if (c.voce === FLEET_VOCE) fail('La voce «Mezzi» arriva dalla conferma trimestrale del parco macchine: per cambiarla riapri il trimestre da Parco macchine › Costi');
     if (c.reversal_of) fail('Uno storno non si storna');
     if (isReversed(db, id)) fail('Spesa già stornata');
     if (replacedBy(db, id)) fail('Questa prevista è già diventata una spesa sostenuta: storna quella');

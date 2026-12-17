@@ -1,4 +1,4 @@
-// Casi di prova §8.5 (T1–T16) e regole R1–R27 di docs/specifiche-magazzino.md
+// Casi di prova §8.5 (T1–T16) e regole R1–R27 di docs/specifiche/specifiche-magazzino.md
 import { describe, it, expect, beforeEach } from 'vitest';
 import { openDb, DB, one, insert } from '../db.js';
 import { seedBase } from '../seed.js';

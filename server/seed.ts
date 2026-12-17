@@ -13,6 +13,7 @@ import { issueSale, cancelSale, linkInvoice } from './services/sales.js';
 import { addIndirectCost, runAllocation, setSetting, settleIndirectCost } from './services/indirect.js';
 import { nowIso, stockAt, stockByLocation, today } from './services/core.js';
 import { User, ALL_PERMISSIONS } from './domain/permissions.js';
+import { seedFleetDdtDemo } from './seedFleetDdt.js';
 import { saveRecipe, registerTreatment, reverseTreatment, savePlan, addDays } from './services/phyto.js';
 
 export const DEMO_PASSWORDS = { admin: 'admin123', others: 'demo123' };
@@ -414,6 +415,9 @@ if (process.argv[1] && fileURLToPath(import.meta.url) === path.resolve(process.a
   }
   const db = openDb(file);
   seedBase(db);
-  if (!process.argv.includes('--empty')) seedDemo(db);
+  if (!process.argv.includes('--empty')) {
+    seedDemo(db);
+    seedFleetDdtDemo(db, path.resolve(path.dirname(file), 'uploads'));
+  }
   console.log('Database pronto:', file);
 }

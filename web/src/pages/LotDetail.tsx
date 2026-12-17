@@ -4,12 +4,13 @@ import { Repeat2, Trash, Truck, ClipboardCheck, Printer, Lock, Unlock, Undo2, Im
 import { useAuth } from '../lib/auth';
 import { api, uploadImage } from '../lib/api';
 import { n, date, dateTime, eur, eur3, ORIGIN_LABEL, causale, KIND_LABEL, REASON_LABEL, COST_KIND, OP_LABEL, today, monthLabel } from '../lib/format';
+import { LotDdtCard } from './Ddt';
 import { useFetch, PageHeader, Card, Badge, LotCode, Loading, ErrorBox, Th, Td, Button, Tabs, Input, Textarea, Field, Modal, useAction, useToast, Empty, cx, InfoBox, MenuButton, MenuItem } from '../components/ui';
 import { RepotModal, ScrapModal, TransferModal, AdjustModal, BlockModal, LabelModal, MergeModal, MoveModal } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
 import { LotTreatments } from './Phyto';
 
-type Tab = 'dati' | 'movimenti' | 'albero' | 'note' | 'trattamenti' | 'prenotazioni' | 'previsioni' | 'costi' | 'storico';
+type Tab = 'dati' | 'movimenti' | 'albero' | 'note' | 'trattamenti' | 'prenotazioni' | 'previsioni' | 'costi' | 'storico' | 'ddt';
 
 export function ReverseModal({ op, onClose, onDone }: { op: { id: number; type: string; date: string }; onClose: () => void; onDone: () => void }) {
   const [reason, setReason] = useState('');
@@ -162,6 +163,7 @@ export default function LotDetail() {
           { id: 'albero', label: 'Albero genealogico' },
           { id: 'note', label: 'Note', count: lot.notes.length },
           { id: 'trattamenti', label: 'Trattamenti' },
+          ...(['ddt', 'ddt_annulla', 'fascicoli', 'ddt_export', 'vendite', 'carico'].some(can) ? [{ id: 'ddt' as Tab, label: 'DDT e passaporti' }] : []),
           { id: 'prenotazioni', label: 'Prenotazioni', count: lot.reservations.filter((r: any) => r.status === 'attiva').length },
           { id: 'previsioni', label: 'Previsioni di vendita', count: lot.forecasts.length },
           ...(can('vedi_costi') ? [{ id: 'costi' as Tab, label: 'Costi' }] : []),
@@ -264,6 +266,8 @@ export default function LotDetail() {
         {tab === 'albero' && <Card><GenealogyTree lotId={lot.id} /></Card>}
 
         {tab === 'trattamenti' && <LotTreatments lotId={lot.id} />}
+
+        {tab === 'ddt' && <LotDdtCard lotId={lot.id} />}
 
         {tab === 'note' && (
           <div className="grid gap-4 lg:grid-cols-3">

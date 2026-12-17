@@ -1,4 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
+import { VEHICLE_CATEGORIES, EXPENSE_CATEGORIES, DEADLINE_TYPES, DDT_CAUSALI, DOC_TYPES, COUNTRY_RULES } from './domain/defaults.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { quarterMonths, spreadOverMonths, round2 } from './domain/costs.js';
@@ -203,6 +204,215 @@ function migrate(db: DB) {
   migratePhyto(db);
   migrateSalesRegister(db);
   migrateFieldRegister(db);
+  migrateParties(db);
+  migrateFleet(db);
+  migrateDdt(db);
+  loadDefaults(db);
+}
+
+/** Elenchi iniziali delle specifiche: solo se la tabella è vuota, così un database esistente non cambia */
+function loadDefaults(db: DB) {
+  const empty = (t: string) => !db.prepare(`SELECT 1 FROM ${t} LIMIT 1`).get();
+  const now = new Date().toISOString();
+  if (empty('vehicle_categories')) for (const [name, type] of VEHICLE_CATEGORIES) insert(db, 'vehicle_categories', { name, type });
+  if (empty('expense_categories')) for (const [name, code] of EXPENSE_CATEGORIES) insert(db, 'expense_categories', { name, code });
+  if (empty('deadline_types')) for (const [name, months, notes] of DEADLINE_TYPES) insert(db, 'deadline_types', { name, months, notes, lead_days: 30 });
+  if (empty('ddt_causali')) for (const c of DDT_CAUSALI) insert(db, 'ddt_causali', { name: c.name, direction: c.direction, kind: c.kind, creates_lots: c.creates_lots ? 1 : 0, transfer: c.transfer ? 1 : 0, system: 1 });
+  if (empty('doc_types')) for (const [code, name, description] of DOC_TYPES) insert(db, 'doc_types', { code, name, description });
+  if (empty('country_rules'))
+    for (const r of COUNTRY_RULES) {
+      const id = insert(db, 'country_rules', { country: r.country, name: r.name, valid_from: r.valid_from, valid_to: r.valid_to, draft: r.draft ? 1 : 0, notes: r.notes, created_at: now });
+      r.docs.forEach((d, i) => {
+        const t = db.prepare('SELECT id FROM doc_types WHERE code = ?').get(d.type) as { id: number };
+        insert(db, 'country_rule_docs', {
+          rule_id: id, doc_type_id: t.id, mandatory: d.mandatory === false ? 0 : 1, moment: d.moment, base: d.base ?? null, days: d.days ?? null,
+          next_month_day: d.next_month_day ?? null, internal: d.internal ? 1 : 0, warn_days: d.warn_days ?? 0, who: d.who ?? null, notes: d.notes ?? null, sort: i,
+        });
+      });
+    }
+}
+
+/**
+ * Anagrafica comune (parco macchine §7.1, registro DDT §2.2): fornitori, clienti, vettori e spedizionieri.
+ * Una riga per soggetto, con i ruoli. La riuserà la contabilità generale.
+ * Allegati: un'unica tabella per DDT, documenti dei fascicoli, documenti di spesa e mezzi.
+ */
+function migrateParties(db: DB) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS parties (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, vat TEXT, tax_code TEXT, address TEXT, country TEXT NOT NULL DEFAULT 'IT',
+  contacts TEXT, is_supplier INTEGER NOT NULL DEFAULT 0, is_customer INTEGER NOT NULL DEFAULT 0,
+  is_carrier INTEGER NOT NULL DEFAULT 0, is_broker INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS parties_vat ON parties(vat) WHERE vat IS NOT NULL AND vat <> '';
+CREATE TABLE IF NOT EXISTS attachments (
+  id INTEGER PRIMARY KEY, object_type TEXT NOT NULL, object_id INTEGER NOT NULL, kind TEXT, url TEXT NOT NULL,
+  name TEXT NOT NULL, doc_date TEXT, uploaded_by INTEGER REFERENCES users(id), uploaded_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS attachments_obj ON attachments(object_type, object_id);
+`);
+}
+
+/** Parco macchine (docs/specifiche/specifiche-parco-macchine.md §12.3) */
+function migrateFleet(db: DB) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS vehicle_categories (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, type TEXT NOT NULL CHECK (type IN ('MZ','AT')), active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS vehicles (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, type TEXT NOT NULL CHECK (type IN ('MZ','AT')), seq INTEGER NOT NULL,
+  category_id INTEGER NOT NULL REFERENCES vehicle_categories(id), description TEXT NOT NULL, internal_name TEXT,
+  plated INTEGER NOT NULL DEFAULT 0, plate TEXT, plate_norm TEXT, chassis TEXT, brand TEXT, model TEXT, year INTEGER,
+  registration_date TEXT, fuel TEXT, power_kw REAL, capacity_kg REAL, mass_kg REAL, tank_l REAL, tyres TEXT, tech_notes TEXT,
+  entry_date TEXT, ownership TEXT, supplier_id INTEGER REFERENCES parties(id), purchase_price REAL, purchase_doc TEXT,
+  lease_company TEXT, lease_installment REAL, lease_period TEXT, lease_end TEXT,
+  unit TEXT NOT NULL CHECK (unit IN ('km','ore')),
+  status TEXT NOT NULL DEFAULT 'attivo' CHECK (status IN ('attivo','fermo','venduto','rottamato','restituito')),
+  closed_on TEXT, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS vehicle_sites (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), site_code TEXT NOT NULL REFERENCES sites(code),
+  from_date TEXT NOT NULL, to_date TEXT, user_id INTEGER REFERENCES users(id), at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vehicle_states (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), status TEXT NOT NULL, from_date TEXT NOT NULL,
+  to_date TEXT, expected_end TEXT, reason TEXT, data TEXT, user_id INTEGER REFERENCES users(id), at TEXT NOT NULL
+);
+CREATE TABLE IF NOT EXISTS vehicle_readings (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), date TEXT NOT NULL, value REAL NOT NULL,
+  origin TEXT NOT NULL CHECK (origin IN ('iniziale','manuale','intervento','rifornimento','sostituzione')),
+  new_value REAL, notes TEXT, user_id INTEGER REFERENCES users(id), at TEXT NOT NULL,
+  reversed_at TEXT, reversed_by INTEGER REFERENCES users(id), reversed_reason TEXT
+);
+CREATE TABLE IF NOT EXISTS plan_templates (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, category_id INTEGER REFERENCES vehicle_categories(id), archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS plan_template_items (
+  id INTEGER PRIMARY KEY, template_id INTEGER NOT NULL REFERENCES plan_templates(id), description TEXT NOT NULL,
+  interval_units REAL, interval_months INTEGER, lead_units REAL, lead_days INTEGER
+);
+CREATE TABLE IF NOT EXISTS plan_items (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), description TEXT NOT NULL,
+  interval_units REAL, interval_months INTEGER, lead_units REAL, lead_days INTEGER,
+  active INTEGER NOT NULL DEFAULT 1, template_id INTEGER REFERENCES plan_templates(id)
+);
+CREATE TABLE IF NOT EXISTS fleet_todos (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), origin TEXT NOT NULL CHECK (origin IN ('piano','guasto')),
+  plan_item_id INTEGER REFERENCES plan_items(id), description TEXT NOT NULL,
+  priority TEXT NOT NULL DEFAULT 'normale' CHECK (priority IN ('bassa','normale','urgente')),
+  status TEXT NOT NULL DEFAULT 'aperto' CHECK (status IN ('aperto','programmato','chiuso','annullato')),
+  scheduled_date TEXT, workshop TEXT, closed_by_job_id INTEGER, cancel_reason TEXT,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS fleet_jobs (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), date TEXT NOT NULL, reading REAL,
+  reading_id INTEGER REFERENCES vehicle_readings(id), type TEXT NOT NULL, workshop_kind TEXT NOT NULL DEFAULT 'interna',
+  supplier_id INTEGER REFERENCES parties(id), description TEXT, parts TEXT, labour_hours REAL, down_from TEXT, down_to TEXT,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS fleet_job_items (
+  job_id INTEGER NOT NULL REFERENCES fleet_jobs(id), plan_item_id INTEGER NOT NULL REFERENCES plan_items(id), PRIMARY KEY (job_id, plan_item_id)
+);
+CREATE TABLE IF NOT EXISTS deadline_types (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, months INTEGER, lead_days INTEGER NOT NULL DEFAULT 30, notes TEXT, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS fleet_deadlines (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), type_id INTEGER NOT NULL REFERENCES deadline_types(id),
+  due_date TEXT NOT NULL, amount REAL, document_id INTEGER, details TEXT,
+  status TEXT NOT NULL DEFAULT 'aperta' CHECK (status IN ('aperta','rinnovata','annullata')),
+  renewed_from INTEGER REFERENCES fleet_deadlines(id), cancel_reason TEXT, closed_at TEXT,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS expense_categories (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, code TEXT, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS expense_docs (
+  id INTEGER PRIMARY KEY, supplier_id INTEGER NOT NULL REFERENCES parties(id), doc_type TEXT NOT NULL, type_code TEXT,
+  number TEXT NOT NULL, date TEXT NOT NULL, year INTEGER NOT NULL, taxable REAL NOT NULL, vat REAL NOT NULL DEFAULT 0, total REAL NOT NULL,
+  payment_due TEXT, xml_url TEXT, pdf_url TEXT, accounting_status TEXT NOT NULL DEFAULT 'da_registrare',
+  source TEXT NOT NULL DEFAULT 'manuale', xml_version TEXT, notes TEXT, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id),
+  UNIQUE (supplier_id, number, year)
+);
+CREATE TABLE IF NOT EXISTS expense_doc_lines (
+  id INTEGER PRIMARY KEY, doc_id INTEGER NOT NULL REFERENCES expense_docs(id), line_no INTEGER NOT NULL, description TEXT NOT NULL,
+  qty REAL, unit TEXT, amount REAL NOT NULL, vat_rate REAL, not_fleet INTEGER NOT NULL DEFAULT 0,
+  proposed_vehicle_id INTEGER REFERENCES vehicles(id), proposed_litres REAL
+);
+CREATE TABLE IF NOT EXISTS fleet_costs (
+  id INTEGER PRIMARY KEY, vehicle_id INTEGER NOT NULL REFERENCES vehicles(id), category_id INTEGER NOT NULL REFERENCES expense_categories(id),
+  amount REAL NOT NULL, date TEXT NOT NULL, accrual_from TEXT NOT NULL, accrual_to TEXT NOT NULL,
+  doc_line_id INTEGER REFERENCES expense_doc_lines(id), reason TEXT, job_id INTEGER REFERENCES fleet_jobs(id),
+  deadline_id INTEGER REFERENCES fleet_deadlines(id), litres REAL, reading REAL, notes TEXT,
+  reversal_of INTEGER REFERENCES fleet_costs(id), moved_from INTEGER REFERENCES fleet_costs(id),
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS fleet_costs_vehicle ON fleet_costs(vehicle_id, accrual_from);
+CREATE TABLE IF NOT EXISTS fleet_quarter_closes (
+  id INTEGER PRIMARY KEY, site_code TEXT NOT NULL REFERENCES sites(code), quarter TEXT NOT NULL, total REAL NOT NULL,
+  indirect_cost_id INTEGER REFERENCES indirect_costs(id), confirmed_at TEXT NOT NULL, confirmed_by INTEGER REFERENCES users(id),
+  reopened_at TEXT, reopened_by INTEGER REFERENCES users(id), reopen_reason TEXT
+);
+`);
+}
+
+/** Registro DDT e spedizioni estero (docs/specifiche/specifiche-registro-ddt.md §10.3) */
+function migrateDdt(db: DB) {
+  addColumn(db, 'sites', 'province', 'TEXT');
+  db.exec(`
+CREATE TABLE IF NOT EXISTS ddt_causali (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, direction TEXT NOT NULL CHECK (direction IN ('uscita','ingresso')),
+  kind TEXT NOT NULL DEFAULT 'altro', creates_lots INTEGER NOT NULL DEFAULT 0, transfer INTEGER NOT NULL DEFAULT 0,
+  system INTEGER NOT NULL DEFAULT 0, active INTEGER NOT NULL DEFAULT 1
+);
+CREATE TABLE IF NOT EXISTS shipments (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, year INTEGER NOT NULL, seq INTEGER NOT NULL, country TEXT NOT NULL,
+  party_id INTEGER REFERENCES parties(id), dest_address TEXT, carrier_id INTEGER REFERENCES parties(id), broker_id INTEGER REFERENCES parties(id),
+  planned_departure TEXT, actual_departure TEXT, arrival_date TEXT, rule_id INTEGER, rule_warning TEXT,
+  status TEXT NOT NULL DEFAULT 'in_preparazione' CHECK (status IN ('in_preparazione','in_viaggio','consegnato','completo','annullato')),
+  force_reason TEXT, cancel_reason TEXT, notes TEXT, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS ddts (
+  id INTEGER PRIMARY KEY, direction TEXT NOT NULL CHECK (direction IN ('uscita','ingresso')), causale_id INTEGER NOT NULL REFERENCES ddt_causali(id),
+  number TEXT NOT NULL, date TEXT NOT NULL, year INTEGER NOT NULL, site_code TEXT NOT NULL REFERENCES sites(code),
+  party_id INTEGER REFERENCES parties(id), dest_site_code TEXT REFERENCES sites(code), dest_address TEXT, dest_country TEXT NOT NULL DEFAULT 'IT',
+  transport_start TEXT NOT NULL, transport_by TEXT NOT NULL, carrier_id INTEGER REFERENCES parties(id),
+  packages TEXT, gross_weight REAL, goods_appearance TEXT, shipment_id INTEGER REFERENCES shipments(id),
+  invoice_number TEXT, invoice_date TEXT, invoice_amount REAL,
+  status TEXT NOT NULL DEFAULT 'registrato' CHECK (status IN ('registrato','fatturato','contestato','annullato')),
+  contest_note TEXT, cancel_reason TEXT, sale_doc_id INTEGER REFERENCES sales_docs(id), op_id INTEGER REFERENCES operations(id),
+  notes TEXT, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS ddts_number ON ddts(direction, year, number);
+CREATE TABLE IF NOT EXISTS ddt_lines (
+  id INTEGER PRIMARY KEY, ddt_id INTEGER NOT NULL REFERENCES ddts(id), article_code TEXT REFERENCES articles(code),
+  material_id INTEGER REFERENCES materials(id), description TEXT, qty REAL NOT NULL, unit TEXT NOT NULL DEFAULT 'pz',
+  passport_code TEXT, passport_required INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS ddt_line_lots (
+  line_id INTEGER NOT NULL REFERENCES ddt_lines(id), lot_id INTEGER NOT NULL REFERENCES lots(id), qty REAL, location_id INTEGER REFERENCES locations(id),
+  role TEXT NOT NULL DEFAULT 'origine', PRIMARY KEY (line_id, lot_id, role)
+);
+CREATE TABLE IF NOT EXISTS doc_types (
+  id INTEGER PRIMARY KEY, code TEXT NOT NULL UNIQUE, name TEXT NOT NULL, description TEXT
+);
+CREATE TABLE IF NOT EXISTS country_rules (
+  id INTEGER PRIMARY KEY, country TEXT NOT NULL, name TEXT NOT NULL, valid_from TEXT NOT NULL, valid_to TEXT, draft INTEGER NOT NULL DEFAULT 0,
+  notes TEXT, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS country_rule_docs (
+  id INTEGER PRIMARY KEY, rule_id INTEGER NOT NULL REFERENCES country_rules(id), doc_type_id INTEGER NOT NULL REFERENCES doc_types(id),
+  mandatory INTEGER NOT NULL DEFAULT 1, moment TEXT NOT NULL DEFAULT 'dopo' CHECK (moment IN ('prima','dopo')),
+  base TEXT CHECK (base IN ('partenza','arrivo','fine_mese','data_documento')), days INTEGER, next_month_day INTEGER,
+  internal INTEGER NOT NULL DEFAULT 0, warn_days INTEGER NOT NULL DEFAULT 0, who TEXT, notes TEXT, sort INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS shipment_docs (
+  id INTEGER PRIMARY KEY, shipment_id INTEGER NOT NULL REFERENCES shipments(id), doc_type_id INTEGER NOT NULL REFERENCES doc_types(id),
+  rule_doc_id INTEGER REFERENCES country_rule_docs(id), mandatory INTEGER NOT NULL DEFAULT 1, moment TEXT NOT NULL DEFAULT 'dopo',
+  number TEXT, date TEXT, url TEXT, status TEXT NOT NULL DEFAULT 'mancante' CHECK (status IN ('mancante','ricevuto','non_necessario')),
+  reason TEXT, manual INTEGER NOT NULL DEFAULT 0, updated_at TEXT, updated_by INTEGER REFERENCES users(id)
+);
+`);
 }
 
 /**

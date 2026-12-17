@@ -1,4 +1,4 @@
-// Calcoli dei costi: R20–R24 (docs/specifiche-magazzino.md §5.4)
+// Calcoli dei costi: R20–R24 (docs/specifiche/specifiche-magazzino.md §5.4)
 
 export const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;
 

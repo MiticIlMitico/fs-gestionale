@@ -13,7 +13,7 @@ export interface Meta {
   permissions: Record<string, string>;
   scrap_reasons: string[];
   indirect_voci: string[];
-  sites: { code: string; name: string; archived: number }[];
+  sites: { code: string; name: string; archived: number; province?: string | null }[];
   locations: { id: number; site_code: string; parent_id: number | null; level: string; code: string; type: string; name: string | null; sqm: number | null; archived: number }[];
   warehouses: { code: string; name: string; mode: string; is_pot: number; section?: string | null; materials: number; spend_year: number }[];
   pots: { id: number; description: string; diameter: number; color: string; warehouse_code: string; last_price: number }[];

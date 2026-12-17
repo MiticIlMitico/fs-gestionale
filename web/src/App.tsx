@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, FormEvent, ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan, FileText,
+  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan, FileText, Truck, Ship, CalendarClock, Users2,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/auth';
 import { api } from './lib/api';
@@ -27,6 +27,12 @@ import Costs from './pages/Costs';
 import Phyto from './pages/Phyto';
 import UsersPage from './pages/Users';
 import MobileApp from './mobile/MobileApp';
+import Fleet, { VehicleDetail, FleetAgenda, FleetSettings } from './pages/Fleet';
+import { FleetExpenses, FleetCosts } from './pages/FleetMoney';
+import DdtRegister, { DdtForm, DdtDetail } from './pages/Ddt';
+import Shipments, { ShipmentDetail, ShipmentDeadlines, ShipmentRules, Parties } from './pages/Shipments';
+const FLEET_PERMS = ['mezzi_vedi', 'mezzi_anagrafica', 'mezzi_chiusura', 'mezzi_letture', 'mezzi_guasti', 'mezzi_interventi', 'mezzi_piani', 'mezzi_scadenze', 'spese_documenti', 'spese_senza_documento', 'mezzi_storni', 'mezzi_costi', 'mezzi_trimestre', 'mezzi_impostazioni'];
+const DDT_PERMS = ['ddt', 'ddt_annulla', 'fascicoli', 'ddt_export', 'vendite', 'carico'];
 
 function Login() {
   const { login } = useAuth();
@@ -51,10 +57,10 @@ function Login() {
       <div className="grid w-full max-w-5xl overflow-hidden rounded-[32px] bg-paper shadow-2xl md:grid-cols-[1.1fr_1fr]">
         <div className="hero-bg relative hidden flex-col justify-between p-10 md:flex">
           <div className="flex items-center gap-3">
-            <Logo size={40} />
+            <Logo size={60} />
             <div className="leading-tight">
-              <div className="text-[17px] font-bold">FS Gestionale</div>
-              <div className="text-[12.5px] text-ink-2">Vivaio · lotti, magazzino e costi</div>
+              <div className="text-[22px] font-extrabold tracking-[-0.02em]">SFsolution</div>
+              <div className="text-[13px] text-ink-2">Gestionale</div>
             </div>
           </div>
           <LotStoryArt className="my-10" />
@@ -65,8 +71,11 @@ function Login() {
         </div>
         <form onSubmit={submit} className="flex flex-col justify-center bg-white p-7 sm:p-12">
           <div className="mb-8 flex items-center gap-3 md:hidden">
-            <Logo />
-            <div className="text-lg font-bold">FS Gestionale</div>
+            <Logo size={52} />
+            <div className="leading-tight">
+              <div className="text-[20px] font-extrabold tracking-[-0.02em]">SFsolution</div>
+              <div className="text-[12.5px] text-ink-3">Gestionale</div>
+            </div>
           </div>
           <h2 className="text-[24px] font-bold tracking-[-0.02em]">Accedi</h2>
           <p className="mb-6 mt-1 text-[13.5px] text-ink-3">Usa il nome utente e la password che ti ha dato l'amministratore.</p>
@@ -82,15 +91,11 @@ function Login() {
   );
 }
 
-export const Logo = ({ size = 36 }: { size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 32 32" aria-hidden>
-    <rect width="32" height="32" rx="10" fill="#1d2220" />
-    <path d="M10 21h12l-1.6 6.2H11.6z" fill="#c4683a" />
-    <path d="M16 20.5c0-7 3-11 8.2-12-1 6.2-4 10-8.2 12zm0 0c0-5-2-8.2-7.2-9.2 1 5.2 3 8.2 7.2 9.2z" fill="#b5e05f" />
-  </svg>
+export const Logo = ({ size = 36, onDark = false }: { size?: number; onDark?: boolean }) => (
+  <img src={onDark ? '/logo-dark.png' : '/logo.png'} alt="" width={size} height={size} className="shrink-0 object-contain" style={{ width: size, height: size }} draggable={false} />
 );
 
-type NavItem = { to: string; label: string; hint: string; icon: any; perm?: string; admin?: boolean };
+type NavItem = { to: string; label: string; hint: string; icon: any; perm?: string; any?: string[]; admin?: boolean };
 const NAV: { title?: string; items: NavItem[] }[] = [
   { items: [{ to: '/', label: 'Home', hint: 'Riepilogo e azioni rapide', icon: Home }] },
   {
@@ -105,6 +110,16 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/inventario', label: 'Inventario', hint: 'Inserisci i conteggi fatti in serra', icon: ClipboardCheck, perm: 'rettifiche' },
       { to: '/quaderno-di-campagna', label: 'Quaderno di campagna', hint: 'Trattamenti sui lotti, prodotti ammessi, ricette, programmazione ed export', icon: SprayCan, perm: 'fitosanitario' },
       { to: '/movimenti', label: 'Storico', hint: 'Tutte le operazioni registrate, con chi e quando', icon: History },
+    ],
+  },
+  {
+    title: 'Mezzi e spedizioni',
+    items: [
+      { to: '/parco-macchine', label: 'Parco macchine', hint: 'Mezzi e attrezzature: letture, manutenzioni, scadenze, spese e costi', icon: Truck, any: FLEET_PERMS },
+      { to: '/ddt', label: 'Registro DDT', hint: 'DDT in uscita e in ingresso con il PDF, da fatturare, annullati', icon: FileText, any: DDT_PERMS },
+      { to: '/spedizioni', label: 'Spedizioni estero', hint: 'Fascicoli con i documenti richiesti da ogni paese', icon: Ship, any: DDT_PERMS },
+      { to: '/spedizioni/scadenze', label: 'Scadenze DDT', hint: 'Fatture differite, documenti mancanti, prove di arrivo', icon: CalendarClock, any: DDT_PERMS },
+      { to: '/anagrafiche', label: 'Clienti e fornitori', hint: 'Anagrafica comune di clienti, fornitori, vettori e spedizionieri', icon: Users2, any: ['vettori', 'ddt', 'fascicoli', 'spese_documenti'] },
     ],
   },
   {
@@ -186,7 +201,9 @@ function Shell({ children }: { children: ReactNode }) {
   const { user, can, logout } = useAuth();
   const [open, setOpen] = useState(false);
   const loc = useLocation();
-  const visible = (i: NavItem) => (i.admin ? user?.is_admin : i.perm ? can(i.perm) : true);
+  const visible = (i: NavItem) => (i.admin ? user?.is_admin : i.perm ? can(i.perm) : i.any ? i.any.some(can) : true);
+  // La voce più specifica vince: su /spedizioni/scadenze è attiva «Scadenze DDT», non anche «Spedizioni estero»
+  const navMatch = NAV.flatMap((g) => g.items.map((i) => i.to)).filter((to) => to !== '/' && (loc.pathname === to || loc.pathname.startsWith(to + '/'))).sort((a, b) => b.length - a.length)[0];
   const initials = (user?.full_name ?? '?').split(' ').map((x) => x[0]).slice(0, 2).join('');
   return (
     <div className="h-full lg:p-3">
@@ -197,11 +214,11 @@ function Shell({ children }: { children: ReactNode }) {
             open ? 'translate-x-0' : '-translate-x-full',
           )}
         >
-          <div className="flex items-center gap-2.5 px-5 pb-2 pt-4">
-            <Logo size={34} />
+          <div className="flex items-center gap-3 px-5 pb-6 pt-5">
+            <Logo size={50} onDark />
             <div className="leading-tight">
-              <div className="text-[15px] font-bold text-white">FS Gestionale</div>
-              <div className="text-[11px] text-[#8e978f]">Vivaio · lotti e costi</div>
+              <div className="text-[19px] font-extrabold tracking-[-0.02em] text-white">SFsolution</div>
+              <div className="text-[12px] text-[#8e978f]">Gestionale</div>
             </div>
             <button className="ml-auto rounded-full p-1 hover:bg-white/10 lg:hidden" onClick={() => setOpen(false)} aria-label="Chiudi menu"><X size={18} /></button>
           </div>
@@ -218,14 +235,14 @@ function Shell({ children }: { children: ReactNode }) {
                       to={it.to}
                       end={it.to === '/'}
                       title={it.hint}
-                      className={({ isActive }) => cx('group mb-0.5 flex items-center gap-3 rounded-full px-2.5 py-1.5 text-[13.5px] font-medium transition-colors', isActive ? 'bg-lime text-night' : 'hover:bg-white/8 hover:text-white')}
+                      className={({ isActive: hit }) => { const isActive = hit && (it.to === '/' || it.to === navMatch); return cx('group mb-0.5 flex items-center gap-3 rounded-full px-2.5 py-1.5 text-[13.5px] font-medium transition-colors', isActive ? 'bg-lime text-night' : 'hover:bg-white/8 hover:text-white'); }}
                     >
-                      {({ isActive }) => (
+                      {({ isActive: hit }) => { const isActive = hit && (it.to === '/' || it.to === navMatch); return (
                         <>
                           <span className={cx('flex h-6 w-6 items-center justify-center rounded-full transition-colors', isActive ? 'bg-night/10' : 'bg-white/5 group-hover:bg-white/10')}><it.icon size={15} strokeWidth={2} /></span>
                           {it.label}
                         </>
-                      )}
+                      ); }}
                     </NavLink>
                   ))}
                 </div>
@@ -266,9 +283,9 @@ function Shell({ children }: { children: ReactNode }) {
   );
 }
 
-function Guard({ perm, admin, children }: { perm?: string; admin?: boolean; children: ReactNode }) {
+function Guard({ perm, any, admin, children }: { perm?: string; any?: string[]; admin?: boolean; children: ReactNode }) {
   const { user, can } = useAuth();
-  if ((admin && !user?.is_admin) || (perm && !can(perm))) return <div className="p-8"><div className="max-w-lg rounded-[22px] bg-white p-6 shadow-[var(--shadow-card)]"><div className="text-[17px] font-bold">Sezione non disponibile</div><p className="mt-1 text-ink-2">Il tuo profilo non ha il permesso per questa sezione. Se ti serve, chiedilo all'amministratore.</p></div></div>;
+  if ((admin && !user?.is_admin) || (perm && !can(perm)) || (any && !any.some(can))) return <div className="p-8"><div className="max-w-lg rounded-[22px] bg-white p-6 shadow-[var(--shadow-card)]"><div className="text-[17px] font-bold">Sezione non disponibile</div><p className="mt-1 text-ink-2">Il tuo profilo non ha il permesso per questa sezione. Se ti serve, chiedilo all'amministratore.</p></div></div>;
   return <>{children}</>;
 }
 
@@ -305,6 +322,20 @@ function Routed() {
               <Route path="/costi" element={<Guard perm="vedi_costi"><Costs /></Guard>} />
               <Route path="/quaderno-di-campagna" element={<Guard perm="fitosanitario"><Phyto /></Guard>} />
               <Route path="/quaderno-di-campagna/prodotti/:id" element={<Guard perm="fitosanitario"><MaterialDetail /></Guard>} />
+              <Route path="/parco-macchine" element={<Guard any={FLEET_PERMS}><Fleet /></Guard>} />
+              <Route path="/parco-macchine/scadenze" element={<Guard any={FLEET_PERMS}><FleetAgenda /></Guard>} />
+              <Route path="/parco-macchine/spese" element={<Guard any={FLEET_PERMS}><FleetExpenses /></Guard>} />
+              <Route path="/parco-macchine/costi" element={<Guard any={['mezzi_costi', 'mezzi_trimestre']}><FleetCosts /></Guard>} />
+              <Route path="/parco-macchine/impostazioni" element={<Guard any={FLEET_PERMS}><FleetSettings /></Guard>} />
+              <Route path="/parco-macchine/:code" element={<Guard any={FLEET_PERMS}><VehicleDetail /></Guard>} />
+              <Route path="/ddt" element={<Guard any={DDT_PERMS}><DdtRegister /></Guard>} />
+              <Route path="/ddt/nuovo" element={<Guard perm="ddt"><DdtForm /></Guard>} />
+              <Route path="/ddt/:id" element={<Guard any={DDT_PERMS}><DdtDetail /></Guard>} />
+              <Route path="/spedizioni" element={<Guard any={DDT_PERMS}><Shipments /></Guard>} />
+              <Route path="/spedizioni/scadenze" element={<Guard any={DDT_PERMS}><ShipmentDeadlines /></Guard>} />
+              <Route path="/spedizioni/regole" element={<Guard any={DDT_PERMS}><ShipmentRules /></Guard>} />
+              <Route path="/spedizioni/:id" element={<Guard any={DDT_PERMS}><ShipmentDetail /></Guard>} />
+              <Route path="/anagrafiche" element={<Guard any={['vettori', 'ddt', 'fascicoli', 'spese_documenti']}><Parties /></Guard>} />
               <Route path="/utenti" element={<Guard admin><UsersPage /></Guard>} />
               <Route path="/guida" element={<Guide />} />
               <Route path="/fitosanitario/*" element={<OldPhytoLink />} />

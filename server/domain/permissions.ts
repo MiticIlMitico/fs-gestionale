@@ -14,6 +14,29 @@ export const PERMISSIONS = {
   vedi_costi: 'Vedere i costi',
   materiali: 'Gestire i magazzini materiali',
   fitosanitario: 'Quaderno di campagna: registrare i trattamenti e gestire i prodotti',
+  // Parco macchine (docs/specifiche/specifiche-parco-macchine.md §9, PM-R28)
+  mezzi_vedi: 'Vedere il parco macchine',
+  mezzi_anagrafica: 'Creare e modificare mezzi',
+  mezzi_chiusura: 'Chiudere un mezzo e cambiare la sede assegnata',
+  mezzi_letture: 'Registrare letture del contatore',
+  mezzi_guasti: 'Registrare guasti e interventi da fare',
+  mezzi_interventi: 'Registrare interventi fatti',
+  mezzi_piani: 'Gestire piani e modelli di manutenzione',
+  mezzi_scadenze: 'Gestire le scadenze dei mezzi',
+  spese_documenti: 'Caricare documenti di spesa e importare le fatture XML',
+  spese_senza_documento: 'Registrare spese senza documento',
+  mezzi_storni: 'Stornare le spese dei mezzi',
+  mezzi_costi: 'Vedere i costi dei mezzi',
+  mezzi_trimestre: 'Confermare i costi trimestrali dei mezzi per sede',
+  mezzi_impostazioni: 'Gestire categorie, tipi di scadenza e soglie del parco macchine',
+  // Registro DDT e spedizioni estero (docs/specifiche/specifiche-registro-ddt.md §7)
+  ddt: 'Registrare e modificare i DDT (finché non sono fatturati)',
+  ddt_annulla: 'Annullare un DDT',
+  fascicoli: 'Aprire e modificare i fascicoli delle spedizioni estero',
+  fascicoli_non_necessario: 'Segnare un documento del fascicolo come «non necessario»',
+  fascicoli_forza: 'Forzare la partenza di un fascicolo con documenti mancanti',
+  vettori: 'Modificare le anagrafiche di clienti, fornitori, vettori e spedizionieri',
+  ddt_export: 'Esportare gli elenchi di DDT e spedizioni',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -53,12 +76,43 @@ export const PERMISSION_GROUPS: { area: string; text: string; perms: { key: Perm
       { key: 'articoli', hint: 'Creare e modificare varietà e articoli' },
       { key: 'posizioni', hint: 'Creare e modificare sedi, serre, terrazze e settori' },
       { key: 'materiali', hint: 'Vasi, vassoi, terriccio: acquisti, distribuzione e rettifiche' },
+      { key: 'vettori', hint: 'Clienti, fornitori, vettori e spedizionieri: ragione sociale, partita IVA, paese' },
+    ],
+  },
+  {
+    area: 'Parco macchine', text: 'Mezzi e attrezzature: contatori, manutenzioni, scadenze, spese e costi. Lavora l\'ufficio, da computer.',
+    perms: [
+      { key: 'mezzi_vedi', hint: 'Vedere mezzi, scadenze e manutenzioni (serve per tutto il resto)' },
+      { key: 'mezzi_anagrafica', hint: 'Inserire un mezzo e correggerne i dati' },
+      { key: 'mezzi_chiusura', hint: 'Vendita, rottamazione, restituzione, fermo e cambio di sede' },
+      { key: 'mezzi_letture', hint: 'Km o ore del contatore, anche la sostituzione' },
+      { key: 'mezzi_guasti', hint: 'Segnalare un guasto e programmare gli interventi da fare' },
+      { key: 'mezzi_interventi', hint: 'Registrare un intervento fatto, con lettura e officina' },
+      { key: 'mezzi_piani', hint: 'Voci del piano di manutenzione e modelli per categoria' },
+      { key: 'mezzi_scadenze', hint: 'Assicurazione, bollo, revisione, verifiche, contratti' },
+      { key: 'spese_documenti', hint: 'Fatture e ricevute dei fornitori, import dei file XML' },
+      { key: 'spese_senza_documento', hint: 'Una spesa senza fattura, con la causale' },
+      { key: 'mezzi_storni', hint: 'Annullare una riga di spesa sbagliata con una riga opposta' },
+      { key: 'mezzi_costi', hint: 'Report per mezzo, costi mensili, €/km e €/ora' },
+      { key: 'mezzi_trimestre', hint: 'Passare il totale del trimestre ai costi della sede (di solito solo l\'amministratore)' },
+      { key: 'mezzi_impostazioni', hint: 'Categorie di mezzi e di spesa, tipi di scadenza, soglie' },
+    ],
+  },
+  {
+    area: 'DDT e spedizioni', text: 'Il registro dei DDT in ingresso e in uscita e i fascicoli delle spedizioni all\'estero. Le regole per paese le cambia solo l\'amministratore.',
+    perms: [
+      { key: 'ddt', hint: 'Registrare un DDT e correggerlo finché non è fatturato' },
+      { key: 'ddt_annulla', hint: 'Annullare un DDT sbagliato, con il motivo' },
+      { key: 'fascicoli', hint: 'Aprire un fascicolo, allegare i documenti, segnare partenza e arrivo' },
+      { key: 'fascicoli_non_necessario', hint: 'Dire che un documento richiesto non serve, con il motivo' },
+      { key: 'fascicoli_forza', hint: 'Far partire una spedizione anche se manca un documento, con il motivo' },
+      { key: 'ddt_export', hint: 'Scaricare gli elenchi in Excel e CSV, anche per il commercialista' },
     ],
   },
 ];
 
 /** Azioni riservate al profilo amministratore (non assegnabili) */
-export const ADMIN_ONLY = ['blocco lotti', 'utenti e profili', 'impostazioni', 'nuovi magazzini materiali'];
+export const ADMIN_ONLY = ['blocco lotti', 'utenti e profili', 'impostazioni', 'nuovi magazzini materiali', 'regole per paese delle spedizioni', 'causali dei DDT'];
 
 export interface User {
   id: number;
@@ -82,6 +136,10 @@ export const can = (u: User, p: Permission) => u.is_admin || u.permissions.inclu
 
 export function requirePerm(u: User, p: Permission) {
   if (!can(u, p)) throw new AppError(403, `Operazione non permessa: serve il permesso "${PERMISSIONS[p]}"`);
+}
+/** Basta uno dei permessi (es. vedere il registro DDT: chi lo compila, chi apre i fascicoli o chi esporta) */
+export function requireAny(u: User, ps: Permission[]) {
+  if (!ps.some((p) => can(u, p))) throw new AppError(403, `Operazione non permessa: serve il permesso "${PERMISSIONS[ps[0]]}"`);
 }
 export function requireAdmin(u: User) {
   if (!u.is_admin) throw new AppError(403, 'Operazione riservata all\'amministratore');
