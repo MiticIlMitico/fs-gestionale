@@ -37,6 +37,13 @@ export const PERMISSIONS = {
   fascicoli_forza: 'Forzare la partenza di un fascicolo con documenti mancanti',
   vettori: 'Modificare le anagrafiche di clienti, fornitori, vettori e spedizionieri',
   ddt_export: 'Esportare gli elenchi di DDT e spedizioni',
+  // Clienti (docs/specifiche/specifiche-clienti.md §9)
+  clienti: 'Vedere i clienti: elenco, scheda, storico ed export',
+  clienti_modifica: 'Modificare le schede dei clienti, la nota e le voci delle legende',
+  clienti_legende: 'Gestire le legende a colori dei clienti',
+  // Commercialista (docs/analisi/modifiche-commercialista.md §4.1)
+  commercialista: 'Vedere e scaricare fatture e documenti per il commercialista',
+  commercialista_registra: 'Segnare una fattura ricevuta come registrata',
 } as const;
 
 export type Permission = keyof typeof PERMISSIONS;
@@ -61,6 +68,21 @@ export const PERMISSION_GROUPS: { area: string; text: string; perms: { key: Perm
     perms: [
       { key: 'prenotazioni', hint: 'Prenotare piante per un cliente e indicare le previsioni' },
       { key: 'vendite', hint: 'Emettere DDT e fatture che scaricano le piante' },
+    ],
+  },
+  {
+    area: 'Clienti', text: 'Schede dei clienti e dei fornitori, storico, legende a colori e nota.',
+    perms: [
+      { key: 'clienti', hint: 'Vedere elenco, scheda e storico dei clienti, ed esportarli' },
+      { key: 'clienti_modifica', hint: 'Correggere recapiti, scrivere la nota, assegnare le voci delle legende, archiviare' },
+      { key: 'clienti_legende', hint: 'Creare legende e voci a colori (es. Pagamenti: Puntuale, In ritardo)' },
+    ],
+  },
+  {
+    area: 'Commercialista', text: 'Accesso in lettura a fatture emesse e ricevute, DDT e documenti, con lo zip del periodo.',
+    perms: [
+      { key: 'commercialista', hint: 'Pagina «Per il commercialista»: elenchi, documenti mancanti e zip del periodo' },
+      { key: 'commercialista_registra', hint: 'Segnare una fattura ricevuta come «registrata» in contabilità' },
     ],
   },
   {
@@ -112,7 +134,7 @@ export const PERMISSION_GROUPS: { area: string; text: string; perms: { key: Perm
 ];
 
 /** Azioni riservate al profilo amministratore (non assegnabili) */
-export const ADMIN_ONLY = ['blocco lotti', 'utenti e profili', 'impostazioni', 'nuovi magazzini materiali', 'regole per paese delle spedizioni', 'causali dei DDT'];
+export const ADMIN_ONLY = ['unire due schede cliente', 'blocco lotti', 'utenti e profili', 'impostazioni', 'nuovi magazzini materiali', 'regole per paese delle spedizioni', 'causali dei DDT'];
 
 export interface User {
   id: number;

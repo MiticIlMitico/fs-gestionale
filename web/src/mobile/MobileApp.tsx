@@ -1,6 +1,6 @@
 import { useEffect, useState, ReactNode } from 'react';
 import { Routes, Route, Link, Navigate, useNavigate, useParams, useSearchParams } from 'react-router-dom';
-import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Droplets, Monitor, Sun, Home, Archive, SprayCan } from 'lucide-react';
+import { ArrowLeft, MoveRight, Repeat2, Trash, Search, Sprout, PackagePlus, ClipboardCheck, Droplets, Monitor, Sun, Home, Archive, SprayCan, Contact, Phone, Mail } from 'lucide-react';
 import { useAuth, useDestinations } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, date, ORIGIN_LABEL, REASON_LABEL, today, lotsPlants } from '../lib/format';
@@ -9,7 +9,8 @@ import { RepotModal, useNotifyClosed } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
 import Cutting from '../pages/Cutting';
 import Receive from '../pages/Receive';
-import { RegisterTreatment } from '../pages/Phyto';
+import { RegisterTreatment, ClosedAreas } from '../pages/Phyto';
+import { LegendPill, CustomerNoteAlert } from '../pages/Customers';
 import { EventForm } from '../pages/PhytoEvents';
 
 function Screen({ title, back = '/m', children }: { title: ReactNode; back?: string | null; children: ReactNode }) {
@@ -34,6 +35,7 @@ const ACTIONS = [
   { to: '/m/ricevimento', label: 'Arrivo merce', hint: 'DDT del fornitore', icon: PackagePlus, perm: 'carico', tone: 'bg-amber-soft text-amber' },
   { to: '/m/inventario', label: 'Inventario', hint: 'Pezzi contati', icon: ClipboardCheck, perm: 'rettifiche', tone: 'bg-paper-2 text-ink' },
   { to: '/m/trattamento', label: 'Trattamento', hint: 'Quaderno di campagna', icon: SprayCan, perm: 'fitosanitario', tone: 'bg-leaf-soft text-leaf-2' },
+  { to: '/m/clienti', label: 'Clienti', hint: 'Telefono, note, storico', icon: Contact, perm: 'clienti', tone: 'bg-paper-2 text-ink' },
 ];
 
 function HomeScreen() {
@@ -44,6 +46,7 @@ function HomeScreen() {
         <div className="text-[22px] font-extrabold leading-tight tracking-[-0.02em]">Ciao {user?.full_name.split(' ')[0]}</div>
         <p className="mt-1 text-[13px] text-ink-2">Cosa hai fatto in serra? Ogni operazione aggiorna subito il magazzino, come dal computer.</p>
       </div>
+      <ClosedAreas />
       <div className="grid grid-cols-2 gap-3">
         {ACTIONS.filter((a) => !a.perm || can(a.perm)).map((a) => (
           <Link key={a.to} to={a.to} className="flex aspect-[5/4] flex-col justify-between rounded-[22px] bg-white p-4 shadow-[var(--shadow-card)] transition-transform active:scale-[.97]">
@@ -371,8 +374,61 @@ export default function MobileApp() {
         <Route path="inventario" element={<CountScreen />} />
         <Route path="trattamento" element={can('fitosanitario') ? <Screen title="Registra trattamento"><RegisterTreatment compact /></Screen> : <Navigate to="/m" replace />} />
         <Route path="attivita" element={can('fitosanitario') ? <Screen title="Registra attività"><EventForm compact /></Screen> : <Navigate to="/m" replace />} />
+        <Route path="clienti" element={can('clienti') ? <CustomersScreen /> : <Navigate to="/m" replace />} />
+        <Route path="clienti/:id" element={can('clienti') ? <CustomerScreen /> : <Navigate to="/m" replace />} />
         <Route path="*" element={<Navigate to="/m" replace />} />
       </Routes>
     </div>
+  );
+}
+
+/** Clienti dal telefono: cerca, chiama, leggi la nota e le ultime vendite */
+function CustomersScreen() {
+  const [q, setQ] = useState('');
+  const [qq, setQq] = useState('');
+  useEffect(() => { const t = setTimeout(() => setQq(q), 250); return () => clearTimeout(t); }, [q]);
+  const list = useFetch<{ rows: any[] }>('/customers', { q: qq });
+  return (
+    <Screen title="Clienti">
+      <Field label="Cerca"><Input className="h-12" value={q} onChange={(e) => setQ(e.target.value)} placeholder="Nome, città, telefono" /></Field>
+      {!list.data ? <Loading /> : (
+        <ul className="mt-3 space-y-2">
+          {!list.data.rows.length && <li className="text-sm text-ink-3">Nessun cliente</li>}
+          {list.data.rows.slice(0, 60).map((r) => (
+            <li key={r.id}>
+              <Link to={`/m/clienti/${r.id}`} className="block rounded-[18px] bg-white p-3.5 shadow-[var(--shadow-card)] active:bg-lime-soft">
+                <div className="flex items-center justify-between gap-2"><span className="font-bold">{r.name}</span><LegendPill item={r.main_item} size="sm" /></div>
+                <div className="text-[12.5px] text-ink-3">{[r.city, r.last && `ultima: ${date(r.last.date)} · ${r.last.label}`].filter(Boolean).join(' · ')}</div>
+              </Link>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Screen>
+  );
+}
+
+function CustomerScreen() {
+  const { id } = useParams();
+  const card = useFetch<any>(`/parties/${id}/card`);
+  const hist = useFetch<{ rows: any[] }>(`/parties/${id}/history`, { limit: 15 });
+  if (!card.data) return <Screen title="Cliente" back="/m/clienti"><Loading /></Screen>;
+  const { party: p, values, summary: s } = card.data;
+  return (
+    <Screen title={p.name} back="/m/clienti">
+      <div className="mb-3 flex flex-wrap gap-1.5">{values.map((v: any) => <LegendPill key={v.legend_id} item={v} size="sm" />)}</div>
+      <CustomerNoteAlert note={p.note} className="mb-3" />
+      <div className="grid grid-cols-2 gap-2">
+        {(p.phone || p.mobile) && <a href={`tel:${p.mobile || p.phone}`} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-lime font-bold text-night"><Phone size={17} /> Chiama</a>}
+        {p.email && <a href={`mailto:${p.email}`} className="flex h-12 items-center justify-center gap-2 rounded-2xl bg-white font-bold shadow-[var(--shadow-card)]"><Mail size={17} /> Email</a>}
+      </div>
+      <div className="mt-4 rounded-[18px] bg-white p-3.5 text-[13px] shadow-[var(--shadow-card)]">
+        <div>Pezzi {s.year}: <b>{n(s.pieces_year)}</b> · {s.year - 1}: <b>{n(s.pieces_prev_year)}</b></div>
+        {s.last_sale && <div className="text-ink-2">Ultima vendita: {s.last_sale.doc_type} {s.last_sale.number} del {date(s.last_sale.date)}</div>}
+        {[p.address, p.city].filter(Boolean).length > 0 && <div className="mt-1 text-ink-3">{[p.address, p.zip, p.city].filter(Boolean).join(' ')}</div>}
+      </div>
+      <div className="mt-4 text-[13px] font-bold">Storico</div>
+      <ul className="mt-2 space-y-2">{(hist.data?.rows ?? []).map((e, i) => <li key={i} className="rounded-[14px] bg-white px-3 py-2 text-[12.5px] shadow-[var(--shadow-card)]"><span className="text-ink-3">{date(e.date)}</span> · {e.text}</li>)}</ul>
+    </Screen>
   );
 }

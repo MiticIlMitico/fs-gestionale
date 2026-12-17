@@ -64,7 +64,8 @@ export const WAREHOUSE_FIELDS: Record<string, WarehouseConfig> = {
     unitPlaceholder: 'es. L o kg',
     fields: [
       { ...PACKAGE, placeholder: 'es. flacone 1 L' },
-      { key: 'active_ingredient', label: 'Principio attivo', type: 'text', column: 'Principio attivo' },
+      { key: 'active_ingredient', label: 'Principio attivo', type: 'text', column: 'Principio attivo', hint: 'Se sono più di uno, separali con «+» come nel catalogo del Ministero' },
+      { key: 'concentration', label: 'Concentrazione', type: 'text', placeholder: 'es. 9% o 100 g/L', hint: 'Di ogni principio attivo, nello stesso ordine, separate da «+»', column: 'Conc.' },
       { key: 'registration_no', label: 'N. registrazione', type: 'text', hint: 'Numero di registrazione del Ministero della Salute', column: 'N. reg.' },
     ],
   },

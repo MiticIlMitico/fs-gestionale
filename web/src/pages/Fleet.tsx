@@ -13,6 +13,7 @@ import { FilePick, AttachmentLink, Uploaded } from '../components/files';
 export type FleetMeta = {
   categories: { id: number; name: string; type: 'MZ' | 'AT'; active: number; vehicles: number }[];
   expense_categories: { id: number; name: string; code: string | null; active: number }[];
+  general_categories: { id: number; name: string; code: string | null; active: number }[];
   deadline_types: { id: number; name: string; months: number | null; lead_days: number; notes: string | null; active: number }[];
   templates: { id: number; name: string; category_id: number | null; category_name: string | null; items: any[] }[];
   settings: { no_reading_days: number; jump_km_day: number; jump_hours_day: number };

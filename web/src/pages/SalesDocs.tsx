@@ -2,7 +2,8 @@
 // e collegamento di uno o più DDT a una fattura differita. Niente importi né IVA: si decidono con il commercialista.
 import { useEffect, useMemo, useState } from 'react';
 import { Link } from 'react-router-dom';
-import { FileText, Download, Link2, Unlink, History } from 'lucide-react';
+import { FileText, Download, Link2, Unlink, History, Paperclip } from 'lucide-react';
+import { FilePick, Uploaded } from '../components/files';
 import { useAuth } from '../lib/auth';
 import { api, apiDownload } from '../lib/api';
 import { n, date, today, plural } from '../lib/format';
@@ -49,6 +50,7 @@ export default function SalesDocs() {
   const { data, loading, error, reload } = useFetch<Doc[]>('/sales/register', query);
   const [sel, setSel] = useState<number[]>([]);
   const [linking, setLinking] = useState<Doc[] | null>(null);
+  const [attaching, setAttaching] = useState<Doc[] | null>(null);
   const [unlinking, setUnlinking] = useState<Doc | null>(null);
   const [story, setStory] = useState<Doc | null>(null);
   const exp = useAction();
@@ -197,12 +199,14 @@ export default function SalesDocs() {
             </div>
             <div className="ml-auto flex gap-2">
               <Button variant="ghost" onClick={() => setSel([])}>Deseleziona</Button>
+              <Button icon={<Paperclip size={15} />} disabled={mixed} onClick={() => setAttaching(chosen)}>Allega il file della fattura</Button>
               <Button variant="primary" icon={<Link2 size={15} />} disabled={mixed} onClick={() => setLinking(chosen)}>Collega a fattura</Button>
             </div>
           </div>
         </div>
       )}
 
+      {attaching && <AttachInvoiceModal docs={attaching} onClose={() => setAttaching(null)} onDone={(r) => { setAttaching(null); setSel([]); reload(); toast(r.warnings.length ? r.warnings.join(' · ') : `Fattura${r.invoice_ref ? ` ${r.invoice_ref}` : ''} allegata`, r.warnings.length ? 'err' : 'ok', r.warnings.length ? 9000 : undefined); }} />}
       {linking && <LinkModal docs={linking} onClose={() => setLinking(null)} onDone={(ref) => { setLinking(null); setSel([]); reload(); toast(`${linking.length === 1 ? 'DDT collegato' : `${linking.length} DDT collegati`} alla fattura ${ref}`); }} />}
       {unlinking && <UnlinkModal d={unlinking} onClose={() => setUnlinking(null)} onDone={() => { setUnlinking(null); reload(); toast(`${unlinking.label} scollegato dalla fattura`); }} />}
       {story && (
@@ -299,6 +303,33 @@ function UnlinkModal({ d, onClose, onDone }: { d: Doc; onClose: () => void; onDo
       <div className="space-y-3">
         <p className="text-sm text-ink-2">Il DDT torna «da fatturare». Il collegamento di prima e il motivo restano nella storia del documento.</p>
         <Field label="Motivo" required><Textarea autoFocus value={reason} onChange={(e) => setReason(e.target.value)} placeholder="es. numero di fattura sbagliato" /></Field>
+        <ErrorBox>{error}</ErrorBox>
+      </div>
+    </Modal>
+  );
+}
+
+/**
+ * Commercialista §4.3: il file della fattura (XML, PDF o p7m) si allega una volta ai DDT che contiene.
+ * Con l'XML numero, data, cliente e totale si leggono dal file: se non tornano con il DDT, si avvisa.
+ */
+function AttachInvoiceModal({ docs, onClose, onDone }: { docs: Doc[]; onClose: () => void; onDone: (r: any) => void }) {
+  const [file, setFile] = useState<Uploaded | null>(null);
+  const [f, setF] = useState({ invoice_ref: '', invoice_date: today() });
+  const { busy, error, run } = useAction();
+  const xml = file?.ext === 'xml';
+  return (
+    <Modal title="Allega il file della fattura" sub={`${docs.map((d) => `${d.doc_type} ${d.number}`).join(', ')} · ${docs[0].customer}`} onClose={onClose}
+      footer={<><Button variant="ghost" onClick={onClose}>Annulla</Button><Button variant="primary" disabled={!file} loading={busy} onClick={() => run(async () => onDone(await api('/sales-docs/invoice-file', { body: { doc_ids: docs.map((d) => d.id), url: file!.url, name: file!.name, ...(xml ? {} : f) } })))}>Allega</Button></>}>
+      <div className="space-y-4">
+        <FilePick value={file} onChange={setFile} accept=".xml,.pdf,.p7m" label="Scegli il file (XML, PDF o p7m)" />
+        {file && !xml && (
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Numero della fattura"><Input value={f.invoice_ref} onChange={(e) => setF({ ...f, invoice_ref: e.target.value })} /></Field>
+            <Field label="Data"><Input type="date" value={f.invoice_date} onChange={(e) => setF({ ...f, invoice_date: e.target.value })} /></Field>
+          </div>
+        )}
+        <InfoBox>{xml ? 'Dal file XML si leggono numero, data, cliente e totale.' : 'Con il PDF scrivi numero e data: con l\'XML si leggono da soli.'} Lo stesso file compare anche nel fascicolo della spedizione, se c'è.</InfoBox>
         <ErrorBox>{error}</ErrorBox>
       </div>
     </Modal>

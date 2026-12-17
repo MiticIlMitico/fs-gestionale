@@ -2,7 +2,7 @@ import { useState, ReactNode } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
 import { showWelcomeAgain } from '../components/Welcome';
 import {
-  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Droplets, Split, Gauge, Ship, Wrench,
+  PackagePlus, Sprout, MoveRight, Repeat2, Trash2, Receipt, FileText, ClipboardCheck, Undo2, Lock, Calculator, Package, Smartphone, Merge, Truck, ChevronDown, Tag, Boxes, MapPin, Scale, History, BookOpen, SprayCan, Droplets, Split, Gauge, Ship, Wrench, Contact,
 } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { cx } from '../components/ui';
@@ -56,7 +56,17 @@ const TASKS: Task[] = [
       'Scegli il periodo (es. «Mese scorso»), il cliente o il tipo. «Esporta CSV» scarica proprio l\'elenco che vedi: si apre con Excel.',
       'Fattura differita: con il filtro «DDT da fatturare» spunta i DDT di un cliente, premi «Collega a fattura» e scrivi numero e data della fattura, anche se l\'hai fatta con un altro programma. Righe e pezzi dei DDT non cambiano.',
       'Numero sbagliato? «Scollega» con il motivo: resta nella storia del DDT. Un DDT annullato non si collega, e un DDT collegato si annulla solo dopo averlo scollegato.',
-      'Per ora non ci sono importi né IVA: si aggiungeranno dopo l\'incontro con il commercialista.',
+      'Il file della fattura (XML, PDF o p7m) si allega con «Allega il file della fattura»: dall\'XML numero, data, cliente e totale si leggono da soli.',
+      'Per il commercialista c\'è la pagina «Per il commercialista»: periodo, zip con fatture emesse, ricevute e DDT in cartelle, elenco Excel e documenti mancanti. Il commercialista può avere un suo accesso (profilo Commercialista).',
+    ],
+  },
+  {
+    icon: Contact, title: 'Voglio vedere la storia di un cliente o segnare come paga', when: 'Prima di una vendita, o quando qualcosa cambia con un cliente.', to: '/clienti', cta: 'Apri Clienti', perm: 'clienti',
+    steps: [
+      'In Clienti cerchi per nome, partita IVA, città o telefono; la scheda ha tutto lo storico: vendite, prenotazioni, DDT, spedizioni e modifiche.',
+      'Le legende sono etichette a colori scelte da voi (es. Pagamenti: puntuale, in ritardo). La principale compare anche quando scegli il cliente in Vendite, nei DDT e nelle prenotazioni.',
+      'La nota del cliente, se spunti «mostra nella scelta», appare come avviso ogni volta che lo scegli.',
+      'Dal telefono: tessera Clienti, con chiamata diretta e storico.',
     ],
   },
   {

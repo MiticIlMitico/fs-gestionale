@@ -8,6 +8,7 @@ import { n, date, today } from '../lib/format';
 import { PageHeader, Card, Field, Input, Select, Button, ErrorBox, useAction, useToast, LotCode, Th, Td, Loading, Empty, useFetch, Badge, Modal, Textarea, cx, InfoBox, RequiredNote } from '../components/ui';
 import { useNotifyClosed } from '../components/LotActions';
 import { proposeSaleAllocation, saleLineMismatch, reservedForOthers } from '../../../server/domain/sales';
+import { PartyPicker } from './Ddt';
 
 /** touched: l'utente ha corretto a mano i valori, quindi la proposta automatica non li sovrascrive più */
 interface Line { article_code: string; qty: string; lots: any[] | null; alloc: Record<string, string>; touched?: boolean }
@@ -127,7 +128,7 @@ export default function Sales() {
   const { meta } = useAuth();
   const toast = useToast();
   const docs = useFetch<any[]>('/sales/docs');
-  const [head, setHead] = useState({ doc_type: 'DDT', number: '', date: today(), customer: '' });
+  const [head, setHead] = useState({ doc_type: 'DDT', number: '', date: today(), customer: '', party_id: null as number | null });
   const [lines, setLines] = useState<Line[]>([emptyLine()]);
   const [cancel, setCancel] = useState<any>(null);
   const [reason, setReason] = useState('');
@@ -148,7 +149,7 @@ export default function Sales() {
           lots: await api('/sales/available', { query: { article: l.article_code } }),
           alloc: Object.fromEntries(l.allocations.filter((a: any) => a.location_id).map((a: any) => [`${a.lot_id}:${a.location_id}`, String(a.qty)])),
         })));
-        setHead((h) => ({ ...h, doc_type: 'Fattura', customer: p.customer ?? '', date: p.date }));
+        setHead((h) => ({ ...h, doc_type: 'Fattura', customer: p.customer ?? '', party_id: p.party_id ?? null, date: p.date }));
         setLines(ls.length ? ls : [emptyLine()]);
         setFromDdt({ ids: p.ddt_ids, labels: p.labels });
       })
@@ -197,8 +198,7 @@ export default function Sales() {
           <Field label="Tipo" required><Select value={head.doc_type} onChange={(e) => setHead({ ...head, doc_type: e.target.value })}><option>DDT</option><option>Fattura</option></Select></Field>
           <Field label="Numero" required><Input value={head.number} onChange={(e) => setHead({ ...head, number: e.target.value })} /></Field>
           <Field label="Data" required><Input type="date" value={head.date} onChange={(e) => setHead({ ...head, date: e.target.value })} /></Field>
-          <Field label="Cliente" required><Input list="cust" value={head.customer} onChange={(e) => setHead({ ...head, customer: e.target.value })} /></Field>
-          <datalist id="cust">{meta?.customers.map((c) => <option key={c} value={c} />)}</datalist>
+          <Field label="Cliente" required className="col-span-2 md:col-span-1"><PartyPicker role="customer" value={{ id: head.party_id, name: head.customer }} onChange={(p) => setHead({ ...head, customer: p.name, party_id: p.id })} placeholder="Cerca il cliente o scrivi un nome nuovo" /></Field>
         </div>
         <div className="mt-4 space-y-3">
           {lines.map((l, i) => (

@@ -10,6 +10,7 @@ import { n, eur, date, dateTime, today } from '../lib/format';
 import {
   useFetch, PageHeader, Card, Field, Input, Select, Textarea, Button, ErrorBox, InfoBox, useAction, useToast, Th, Td, Loading, Empty, Modal, Badge, Tabs, Checkbox, FormSection, MenuButton, RequiredNote, ComboBox, LotCode, cx,
 } from '../components/ui';
+import { LegendPill, CustomerNoteAlert } from './Customers';
 import { FilePick, AttachmentLink, Uploaded } from '../components/files';
 
 export type DdtMeta = {
@@ -42,12 +43,19 @@ export function DdtNav() {
 }
 export const PartyPicker = ({ role, value, onChange, id, placeholder }: { role: string; value: { id?: number | null; name: string }; onChange: (v: { id: number | null; name: string }) => void; id?: string; placeholder?: string }) => {
   const parties = useFetch<any[]>('/parties', { role });
-  const opts = (parties.data ?? []).map((p) => ({ value: String(p.id), label: p.name, sub: [p.vat, p.country !== 'IT' ? p.country : null].filter(Boolean).join(' · ') || undefined }));
+  // Clienti CL-R7: la voce della legenda principale accanto al nome, la città per distinguere gli omonimi
+  const opts = (parties.data ?? []).map((p) => ({ value: String(p.id), label: p.name, sub: [p.main_item?.name, p.city, p.vat, p.country !== 'IT' ? p.country : null].filter(Boolean).join(' · ') || undefined }));
   const extra = value.name && !value.id ? [{ value: 'new', label: value.name, sub: 'nuovo' }] : [];
+  const chosen = value.id ? parties.data?.find((x) => x.id === value.id) : null;
   return (
-    <ComboBox id={id} value={value.id ? String(value.id) : value.name ? 'new' : ''} options={[...extra, ...opts]} placeholder={placeholder ?? 'Cerca o scrivi un nome nuovo'}
-      onChange={(v) => { const p = parties.data?.find((x) => String(x.id) === v); if (p) onChange({ id: p.id, name: p.name }); }}
-      action={{ label: (q) => (q ? <>Nuovo: «{q}»</> : 'Scrivi il nome per aggiungerne uno nuovo'), onSelect: (q) => q && onChange({ id: null, name: q }) }} />
+    <div className="space-y-2">
+      <ComboBox id={id} value={value.id ? String(value.id) : value.name ? 'new' : ''} options={[...extra, ...opts]} placeholder={placeholder ?? 'Cerca o scrivi un nome nuovo'}
+        onChange={(v) => { const p = parties.data?.find((x) => String(x.id) === v); if (p) onChange({ id: p.id, name: p.name }); }}
+        action={{ label: (q) => (q ? <>Nuovo: «{q}»</> : 'Scrivi il nome per aggiungerne uno nuovo'), onSelect: (q) => q && onChange({ id: null, name: q }) }} />
+      {chosen?.main_item && <LegendPill item={chosen.main_item} size="sm" />}
+      {/* CL-R9: la nota segnata «da mostrare» compare appena si sceglie il soggetto */}
+      <CustomerNoteAlert note={chosen?.alert} />
+    </div>
   );
 };
 
@@ -328,6 +336,7 @@ export function DdtDetail() {
         actions={<>
           {sale && d.status === 'registrato' && can('vendite') && (!foreign || d.shipment_id) && <Button variant="primary" icon={<Receipt size={16} />} onClick={() => nav(`/vendite?ddt=${d.id}`)}>Fattura in Vendite</Button>}
           {foreign && !d.shipment_id && d.status !== 'annullato' && can('fascicoli') && <Button variant="primary" icon={<Ship size={16} />} onClick={() => open('shipment', { shipment_id: '' })}>Metti in un fascicolo</Button>}
+          {d.direction === 'uscita' && d.dest_country !== 'IT' && d.status !== 'annullato' && <Button icon={<FileText size={16} />} onClick={() => apiDownload(`/ddts/${d.id}/cmr.pdf`, {}, `CMR_DDT-${d.number}.pdf`).then(reload).catch((e) => toast(e.message, 'err'))}>CMR precompilato{d.cmr_number ? ` ${d.cmr_number}` : ''}</Button>}
           {menu.length > 0 && <MenuButton label="Azioni" items={menu} />}
         </>} />
       <DdtNav />

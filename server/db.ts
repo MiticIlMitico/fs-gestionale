@@ -1,5 +1,6 @@
 import { DatabaseSync } from 'node:sqlite';
-import { VEHICLE_CATEGORIES, EXPENSE_CATEGORIES, DEADLINE_TYPES, DDT_CAUSALI, DOC_TYPES, COUNTRY_RULES } from './domain/defaults.js';
+import { ADVERSITY_GROUPS } from './domain/agronomy.js';
+import { VEHICLE_CATEGORIES, EXPENSE_CATEGORIES, GENERAL_EXPENSE_CATEGORIES, DEADLINE_TYPES, DDT_CAUSALI, DOC_TYPES, COUNTRY_RULES, UE_PAYMENT_DOC } from './domain/defaults.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { quarterMonths, spreadOverMonths, round2 } from './domain/costs.js';
@@ -207,7 +208,138 @@ function migrate(db: DB) {
   migrateParties(db);
   migrateFleet(db);
   migrateDdt(db);
+  migrateCustomers(db);
+  migrateAgronomist(db);
+  migrateAccountant(db);
   loadDefaults(db);
+  accountantDefaults(db);
+}
+
+/**
+ * Commercialista: elenchi che si aggiungono anche a un database esistente, solo se mancano (per codice).
+ * Categorie generali delle fatture ricevute, tipo di documento «bonifico» e la sua riga nella regola UE.
+ */
+function accountantDefaults(db: DB) {
+  if (db.prepare('SELECT 1 FROM users LIMIT 1').get()) ensureAccountantProfile(db);
+}
+
+/** Profilo «Commercialista» (§4.1): solo lettura dei documenti e «registrata». Si crea una volta: poi lo cambia l'amministratore */
+export function ensureAccountantProfile(db: DB) {
+  if (!db.prepare("SELECT 1 FROM settings WHERE key = 'accountant_profile'").get()) {
+    const existing = db.prepare("SELECT id FROM profiles WHERE name = 'Commercialista'").get() as { id: number } | undefined;
+    const pid = existing?.id ?? insert(db, 'profiles', { name: 'Commercialista', is_admin: 0 });
+    for (const perm of ['commercialista', 'commercialista_registra']) db.prepare('INSERT OR IGNORE INTO profile_permissions (profile_id, perm) VALUES (?, ?)').run(pid, perm);
+    db.prepare("INSERT INTO settings (key, value) VALUES ('accountant_profile', ?)").run(String(pid));
+  }
+  for (const [name, code] of GENERAL_EXPENSE_CATEGORIES)
+    if (!db.prepare('SELECT 1 FROM expense_categories WHERE code = ?').get(code)) insert(db, 'expense_categories', { name, code, scope: 'generale' });
+  const [code, name, description] = DOC_TYPES.find((d) => d[0] === 'bonifico')!;
+  if (!db.prepare('SELECT 1 FROM doc_types WHERE code = ?').get(code)) insert(db, 'doc_types', { code, name, description });
+  const typeId = (db.prepare('SELECT id FROM doc_types WHERE code = ?').get(code) as { id: number }).id;
+  for (const r of db.prepare("SELECT id FROM country_rules WHERE country = 'UE' AND valid_to IS NULL").all() as { id: number }[]) {
+    if (db.prepare('SELECT 1 FROM country_rule_docs WHERE rule_id = ? AND doc_type_id = ?').get(r.id, typeId)) continue;
+    const sort = (db.prepare('SELECT COALESCE(MAX(sort), 0) + 1 s FROM country_rule_docs WHERE rule_id = ?').get(r.id) as { s: number }).s;
+    const d = UE_PAYMENT_DOC;
+    insert(db, 'country_rule_docs', { rule_id: r.id, doc_type_id: typeId, mandatory: d.mandatory ? 1 : 0, moment: d.moment, base: d.base, days: d.days, next_month_day: null, internal: d.internal ? 1 : 0, warn_days: 0, who: 'Cliente', notes: d.notes, sort });
+  }
+}
+
+/**
+ * Clienti (docs/specifiche/specifiche-clienti.md §13): recapiti e nota su `parties`, legende a colori,
+ * controparte in anagrafica anche su vendite e prenotazioni (il nome scritto sul documento resta, CL-R4).
+ */
+function migrateCustomers(db: DB) {
+  for (const c of ['zip', 'city', 'province', 'contact_person', 'phone', 'mobile', 'email', 'pec', 'sdi_code', 'note']) addColumn(db, 'parties', c, 'TEXT');
+  addColumn(db, 'parties', 'note_alert', 'INTEGER NOT NULL DEFAULT 0');
+  addColumn(db, 'parties', 'merged_into', 'INTEGER REFERENCES parties(id)');
+  addColumn(db, 'sales_docs', 'party_id', 'INTEGER REFERENCES parties(id)');
+  addColumn(db, 'reservations', 'party_id', 'INTEGER REFERENCES parties(id)');
+  db.exec(`
+CREATE TABLE IF NOT EXISTS party_legends (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL, description TEXT,
+  is_main INTEGER NOT NULL DEFAULT 0, sort INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE UNIQUE INDEX IF NOT EXISTS party_legends_main ON party_legends(is_main) WHERE is_main = 1;
+CREATE TABLE IF NOT EXISTS party_legend_items (
+  id INTEGER PRIMARY KEY, legend_id INTEGER NOT NULL REFERENCES party_legends(id),
+  name TEXT NOT NULL, color TEXT NOT NULL, description TEXT,
+  sort INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS party_legend_values (
+  party_id INTEGER NOT NULL REFERENCES parties(id), legend_id INTEGER NOT NULL REFERENCES party_legends(id),
+  item_id INTEGER NOT NULL REFERENCES party_legend_items(id),
+  set_at TEXT NOT NULL, set_by INTEGER REFERENCES users(id),
+  PRIMARY KEY (party_id, legend_id)
+);
+CREATE INDEX IF NOT EXISTS sales_docs_party ON sales_docs(party_id);
+CREATE INDEX IF NOT EXISTS reservations_party ON reservations(party_id);
+`);
+}
+
+/**
+ * Modifiche dopo l'incontro con l'agronomo (docs/analisi/modifiche-quaderno-agronomo.md):
+ * rientro in serra come stato (`reentry_until`), motivo e gruppo di avversità, miscela e dose strutturata,
+ * scorta minima dei prodotti per sede, deroghe inserite a mano.
+ */
+function migrateAgronomist(db: DB) {
+  addColumn(db, 'phyto_treatments', 'reentry_until', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'reason', "TEXT CHECK (reason IN ('preventivo','curativo'))");
+  addColumn(db, 'phyto_treatments', 'adversity_group', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'adversity', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'mix_volume_l', 'REAL');
+  addColumn(db, 'phyto_treatments', 'distribution', 'TEXT');
+  addColumn(db, 'phyto_treatments', 'source_text', 'TEXT');
+  addColumn(db, 'phyto_treatment_products', 'dose_value', 'REAL');
+  addColumn(db, 'phyto_treatment_products', 'dose_unit', 'TEXT');
+  addColumn(db, 'phyto_treatment_products', 'dose_ref', 'TEXT');
+  db.exec(`
+CREATE TABLE IF NOT EXISTS adversity_groups (
+  id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, sort INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS material_min_stock (
+  material_id INTEGER NOT NULL REFERENCES materials(id), site_code TEXT NOT NULL REFERENCES sites(code), qty REAL NOT NULL,
+  PRIMARY KEY (material_id, site_code)
+);
+CREATE TABLE IF NOT EXISTS phyto_derogations (
+  id INTEGER PRIMARY KEY, material_id INTEGER NOT NULL REFERENCES materials(id), valid_from TEXT NOT NULL, valid_to TEXT NOT NULL,
+  crops TEXT NOT NULL, decree TEXT, attachment_url TEXT, notes TEXT, archived INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+CREATE INDEX IF NOT EXISTS phyto_treatments_reentry ON phyto_treatments(reentry_until);
+`);
+  if (!db.prepare('SELECT 1 FROM adversity_groups LIMIT 1').get()) ADVERSITY_GROUPS.forEach((name, i) => insert(db, 'adversity_groups', { name, sort: i }));
+  // QA-R4: motivo e gruppo mancano solo nei trattamenti nuovi; quelli già scritti restano come sono
+  db.prepare("INSERT OR IGNORE INTO settings (key, value) VALUES ('reason_required_after', (SELECT CAST(COALESCE(MAX(id), 0) AS TEXT) FROM phyto_treatments))").run();
+}
+
+/**
+ * Modifiche dopo l'incontro con il commercialista (docs/analisi/modifiche-commercialista.md, fase 1):
+ * archivio unico delle fatture ricevute (categoria del documento, collegamenti), fattura allegata alle vendite,
+ * registro degli zip scaricati, numero del CMR.
+ */
+function migrateAccountant(db: DB) {
+  addColumn(db, 'expense_categories', 'scope', "TEXT NOT NULL DEFAULT 'mezzi'");
+  addColumn(db, 'expense_docs', 'category_id', 'INTEGER REFERENCES expense_categories(id)');
+  addColumn(db, 'expense_docs', 'purchase_op_id', 'INTEGER REFERENCES operations(id)');
+  addColumn(db, 'expense_docs', 'ddt_id', 'INTEGER REFERENCES ddts(id)');
+  addColumn(db, 'sales_docs', 'invoice_total', 'REAL');
+  addColumn(db, 'sales_docs', 'invoice_check', 'TEXT');
+  addColumn(db, 'ddts', 'cmr_number', 'TEXT');
+  db.exec(`
+CREATE TABLE IF NOT EXISTS accountant_downloads (
+  id INTEGER PRIMARY KEY, user_id INTEGER REFERENCES users(id), at TEXT NOT NULL,
+  period_from TEXT NOT NULL, period_to TEXT NOT NULL, site_code TEXT, files INTEGER NOT NULL DEFAULT 0
+);
+CREATE TABLE IF NOT EXISTS invoicing_connections (
+  id INTEGER PRIMARY KEY, provider TEXT NOT NULL UNIQUE, secret_enc TEXT NOT NULL, account TEXT,
+  connected_at TEXT NOT NULL, connected_by INTEGER REFERENCES users(id)
+);
+CREATE TABLE IF NOT EXISTS invoicing_drafts (
+  id INTEGER PRIMARY KEY, provider TEXT NOT NULL, external_id TEXT, sale_doc_id INTEGER REFERENCES sales_docs(id), ddt_ids TEXT,
+  status TEXT NOT NULL DEFAULT 'bozza', number TEXT, date TEXT, sdi_status TEXT, created_at TEXT NOT NULL, created_by INTEGER REFERENCES users(id)
+);
+`);
 }
 
 /** Elenchi iniziali delle specifiche: solo se la tabella è vuota, così un database esistente non cambia */

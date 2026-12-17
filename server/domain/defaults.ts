@@ -14,6 +14,12 @@ export const EXPENSE_CATEGORIES: [string, string][] = [
   ['Rata leasing o noleggio', 'leasing'], ['Lavaggio', 'lavaggio'], ['Altro', 'altro'],
 ];
 
+/** Commercialista §4.2: categorie generali dell'archivio delle fatture ricevute (si modificano dall'amministratore) */
+export const GENERAL_EXPENSE_CATEGORIES: [string, string][] = [
+  ['Piante e talee', 'piante'], ['Vasi e materiali di coltivazione', 'materiali_coltivazione'], ['Imballaggi', 'imballaggi'], ['Prodotti fitosanitari', 'fitosanitari'],
+  ['Concimi', 'concimi'], ['Trasporti', 'trasporti'], ['Utenze', 'utenze'], ['Servizi e consulenze', 'servizi'], ['Visite mediche e sicurezza', 'sicurezza'], ['Altro (generale)', 'altro_generale'],
+];
+
 /** §6.1: tipi di scadenza con la periodicità proposta (null = una volta o impostabile per mezzo) */
 export const DEADLINE_TYPES: [string, number | null, string][] = [
   ['Assicurazione', 12, 'Compagnia, numero polizza, periodo di copertura, premio'],
@@ -54,7 +60,11 @@ export const DOC_TYPES: [string, string, string][] = [
   ['uscita_conclusa', 'Prova di uscita «uscita conclusa»', 'Si verifica con l\'MRN sul sito delle Dogane'],
   ['origine', 'Dichiarazione di origine', 'In fattura, da verificare con lo spedizioniere'],
   ['notifica_alto_rischio', 'Notifica piante ad alto rischio', 'Da definire'],
+  // Commercialista §4.4: prova del pagamento della cessione intracomunitaria
+  ['bonifico', 'Prova del pagamento (bonifico)', 'Contabile del bonifico del cliente'],
 ];
+/** Commercialista §4.4: il documento si aggiunge alla regola UE. Facoltativo finché il commercialista non decide (§8 domanda 4) */
+export const UE_PAYMENT_DOC = { type: 'bonifico', mandatory: false, moment: 'dopo' as const, base: 'data_documento' as const, days: 60, internal: true, notes: 'Da decidere con il commercialista se obbligatoria' };
 
 type RuleDoc = { type: string; mandatory?: boolean; moment: 'prima' | 'dopo'; base?: 'partenza' | 'arrivo' | 'fine_mese' | 'data_documento'; days?: number; next_month_day?: number; internal?: boolean; warn_days?: number; who?: string; notes?: string };
 /** §4: regole iniziali, verificate dal cliente il 14/12/2026 */

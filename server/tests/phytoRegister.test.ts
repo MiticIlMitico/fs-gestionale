@@ -27,7 +27,7 @@ const userWith = (perms: Permission[], name: string) => {
 const receive = (area = 'S3', site = 'IT-001') =>
   ops.receivePurchase(db, admin, { date: '2026-06-01', site_code: site, supplier: 'F', document: 'D', rows: [{ article_code: 'V09-FICBEN', qty: 500, unit_price: 1, allocations: [{ location_id: loc(site, area), qty: 500 }] }] }).lots[0];
 const product = (registration_no = '12345', site = 'IT-001', description = 'Prodotto A') => {
-  const id = saveMaterial(db, admin, { warehouse_code: 'fitosanitari', description, registration_no, unit: 'L' }) as number;
+  const id = saveMaterial(db, admin, { warehouse_code: 'fitosanitari', description, active_ingredient: 'rame', registration_no, unit: 'L' }) as number;
   addPurchase(db, admin, { date: '2026-05-01', material_id: id, qty: 10, unit_price: 20, site_code: site });
   return id;
 };
@@ -85,17 +85,17 @@ describe('Trattamenti: dati del registro', () => {
   it('si salva anche senza, poi si completa; ogni modifica resta nel registro e le giacenze non cambiano', () => {
     const p = product();
     const { id } = registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [receive().id], products: [{ material_id: p, qty: 1 }], target: 'Oidio' });
-    expect(listTreatments(db, admin, {})[0].missing).toEqual(['superficie trattata', 'codice EPPO', 'patentino']);
-    completeTreatment(db, admin, id, { treated_amount: '800', treated_unit: 'm²', start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
+    expect(listTreatments(db, admin, {})[0].missing).toEqual(['superficie trattata', 'codice EPPO', 'patentino', 'motivo', 'gruppo di avversità']);
+    completeTreatment(db, admin, id, { treated_amount: '800', treated_unit: 'm²', start_time: '07:30', growth_stage: '15', preharvest_days: 3, treatment_reason: 'curativo', adversity_group: 'Funghi' });
     saveVariety(db, admin, { code: 'FICBEN', botanical_name: 'Ficus benjamina', name_it: 'Ficus', family: 'Verdi', eppo_code: 'abcde' }, false);
     const t = listTreatments(db, admin, {})[0];
     expect(t).toMatchObject({ missing: ['patentino'], treated_amount: 800, start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
     expect(t.products[0].rate).toEqual({ value: 12.5, unit: 'L/ha' });
-    expect(all(db, "SELECT field FROM change_log WHERE table_name = 'phyto_treatments'").map((x) => x.field).sort()).toEqual(['area:S3', 'growth_stage', 'preharvest_days', 'start_time', 'treated_amount', 'treated_unit']);
+    expect(all(db, "SELECT field FROM change_log WHERE table_name = 'phyto_treatments'").map((x) => x.field).sort()).toEqual(['adversity_group', 'area:S3', 'growth_stage', 'preharvest_days', 'reason', 'start_time', 'treated_amount', 'treated_unit']);
     expect(materialStock(db, p, 'IT-001')).toBe(9);
     // Salvare di nuovo senza cambiare niente non sporca il registro
     completeTreatment(db, admin, id, { treated_amount: 800, treated_unit: 'm²', start_time: '07:30', growth_stage: '15', preharvest_days: 3 });
-    expect(all(db, "SELECT 1 FROM change_log WHERE table_name = 'phyto_treatments'")).toHaveLength(6);
+    expect(all(db, "SELECT 1 FROM change_log WHERE table_name = 'phyto_treatments'")).toHaveLength(8);
   });
   it('rifiuta valori sbagliati, trattamenti stornati e chi non ha il permesso', () => {
     const { id } = registerTreatment(db, admin, { date: '2026-06-10', lot_ids: [receive().id], products: [{ material_id: product(), qty: 1 }], target: 'Oidio' });

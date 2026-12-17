@@ -1,6 +1,6 @@
 // Parco macchine §7: documenti di spesa (tabella comune con la contabilità), import FatturaPA, righe di spesa dei mezzi
 import { DB, all, one, run, insert, tx } from '../db.js';
-import { User, requirePerm, requireAny, can, fail } from '../domain/permissions.js';
+import { User, Permission, requirePerm, requireAny, can, fail } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
 import { plateInText, normPlate, quarterSegments, sharesBySite } from '../domain/fleet.js';
 import { parseFatturaPA, invoiceFilesFrom, ParsedInvoice } from '../domain/fatturapa.js';
@@ -28,6 +28,8 @@ const activeVehicles = (db: DB) => all(db, "SELECT id, code, plate_norm FROM veh
 export function createExpenseDoc(db: DB, user: User, inp: {
   supplier_id?: number | null; supplier_name?: string; supplier_vat?: string; doc_type: string; number: string; date: string;
   taxable: number; vat?: number; total?: number; payment_due?: string | null; pdf_url?: string | null; xml_url?: string | null; notes?: string;
+  /** Commercialista §4.2: categoria del documento nell'archivio unico delle fatture ricevute */
+  category_id?: number | null;
   lines?: { description: string; qty?: number | null; unit?: string | null; amount: number; vat_rate?: number | null }[];
 }, source: { kind: 'manuale' | 'xml'; type_code?: string; version?: string | null; supplier?: ParsedInvoice['supplier'] } = { kind: 'manuale' }) {
   requirePerm(user, 'spese_documenti');
@@ -40,6 +42,8 @@ export function createExpenseDoc(db: DB, user: User, inp: {
   const vat = inp.vat == null || (inp.vat as any) === '' ? 0 : Number(inp.vat);
   const total = inp.total == null || (inp.total as any) === '' ? round2(taxable + vat) : Number(inp.total);
   if (inp.pdf_url && !/^\/uploads\/[\w.-]+$/.test(inp.pdf_url)) fail('File non valido');
+  const category = inp.category_id ? one(db, 'SELECT * FROM expense_categories WHERE id = ?', Number(inp.category_id)) : null;
+  if (inp.category_id && !category) fail('Categoria non trovata');
   return tx(db, () => {
     const supplierId = source.supplier
       ? ensureParty(db, user, { name: source.supplier.name, vat: source.supplier.vat, tax_code: source.supplier.tax_code, address: source.supplier.address, country: source.supplier.country === 'IT' || !source.supplier.country ? 'IT' : source.supplier.country }, 'supplier')
@@ -49,7 +53,7 @@ export function createExpenseDoc(db: DB, user: User, inp: {
       supplier_id: supplierId, doc_type: inp.doc_type, type_code: source.type_code ?? null, number, date, year: Number(date.slice(0, 4)),
       taxable: round2(taxable), vat: round2(vat), total: round2(total), payment_due: inp.payment_due ? checkDate(inp.payment_due, 'Scadenza del pagamento') : null,
       xml_url: inp.xml_url ?? null, pdf_url: inp.pdf_url ?? null, accounting_status: 'da_registrare', source: source.kind, xml_version: source.version ?? null,
-      notes: inp.notes?.trim() || null, created_at: nowIso(), created_by: user.id,
+      notes: inp.notes?.trim() || null, created_at: nowIso(), created_by: user.id, category_id: category?.id ?? null,
     });
     const lines = inp.lines?.length ? inp.lines : [{ description: inp.notes?.trim() || DOC_TYPES[inp.doc_type as keyof typeof DOC_TYPES], amount: taxable }];
     const vehicles = activeVehicles(db);
@@ -59,7 +63,9 @@ export function createExpenseDoc(db: DB, user: User, inp: {
       const v = plateInText(l.description ?? '', vehicles); // PM-R18
       insert(db, 'expense_doc_lines', {
         doc_id: id, line_no: i + 1, description: String(l.description ?? '').trim() || `Riga ${i + 1}`, qty: l.qty ?? null, unit: l.unit ?? null,
-        amount: round2(Math.abs(amount)), vat_rate: l.vat_rate ?? null, proposed_vehicle_id: v?.id ?? null,
+        amount: round2(Math.abs(amount)), vat_rate: l.vat_rate ?? null, proposed_vehicle_id: category?.scope === 'generale' ? null : v?.id ?? null,
+        // Una fattura di una categoria generale (imballaggi, utenze…) non riguarda i mezzi: le righe sono già «non mezzi»
+        not_fleet: category?.scope === 'generale' ? 1 : 0,
         proposed_litres: v && l.qty && l.unit && LITRE_UNITS.test(l.unit) ? l.qty : v && l.qty && /gasolio|benzina|diesel|carburante|gpl|metano/i.test(l.description) ? l.qty : null,
       });
     });
@@ -71,7 +77,7 @@ export function createExpenseDoc(db: DB, user: User, inp: {
  * PM-R17: import di .xml, .xml.p7m e zip; ogni fattura diventa un documento con le sue righe.
  * `save` scrive il file XML tra gli allegati (nei test si può omettere). I doppioni sono rifiutati (PM-R16).
  */
-export function importInvoices(db: DB, user: User, files: { name: string; data: Buffer }[], save?: (xml: string, name: string) => string) {
+export function importInvoices(db: DB, user: User, files: { name: string; data: Buffer }[], save?: (xml: string, name: string) => string, opts: { category_id?: number | null } = {}) {
   requirePerm(user, 'spese_documenti');
   if (!files?.length) fail('Scegli almeno un file');
   const results: { file: string; ok: boolean; doc_id?: number; label?: string; error?: string; proposed?: number; lines?: number }[] = [];
@@ -87,7 +93,7 @@ export function importInvoices(db: DB, user: User, files: { name: string; data: 
           if (!d.number || !/^\d{4}-\d{2}-\d{2}$/.test(d.date)) throw new Error('Numero o data della fattura mancanti nel file');
           const url = save ? save(x.xml, x.name) : null;
           const id = createExpenseDoc(db, user, {
-            doc_type: d.doc_type, number: d.number, date: d.date, taxable: d.taxable, vat: d.vat, total: d.total, payment_due: d.payment_due, xml_url: url,
+            doc_type: d.doc_type, number: d.number, date: d.date, taxable: d.taxable, vat: d.vat, total: d.total, payment_due: d.payment_due, xml_url: url, category_id: opts.category_id ?? null,
             lines: d.lines.map((l) => ({ description: l.description, qty: l.qty, unit: l.unit, amount: l.amount, vat_rate: l.vat_rate })),
           }, { kind: 'xml', type_code: d.type_code, version: inv.version, supplier: inv.supplier });
           const n = one(db, 'SELECT COUNT(*) n, COUNT(proposed_vehicle_id) p FROM expense_doc_lines WHERE doc_id = ?', id);
@@ -124,6 +130,7 @@ function insertCost(db: DB, user: User, inp: CostInput, extra: Record<string, an
   const v = getVehicle(db, Number(inp.vehicle_id));
   const cat = one(db, 'SELECT * FROM expense_categories WHERE id = ?', inp.category_id);
   if (!cat) fail('Scegli la categoria di spesa');
+  if (cat.scope === 'generale') fail(`«${cat.name}» è una categoria dell'archivio fatture, non dei mezzi`);
   const amount = round2(Number(inp.amount));
   if (!Number.isFinite(amount) || amount === 0) fail('Importo non valido');
   const date = checkDate(inp.date, 'Data della spesa');
@@ -230,16 +237,21 @@ function docState(db: DB, d: any) {
   return { lines, counted, balanced, to_assign: lines.filter((l) => !l.done).length };
 }
 
-export function listExpenseDocs(db: DB, user: User, q: { from?: string; to?: string; supplier_id?: string; state?: string; q?: string; vehicle_id?: string } = {}) {
-  requireAny(user, ['spese_documenti', 'mezzi_costi', 'mezzi_storni']);
+/** Chi vede l'archivio delle fatture ricevute: chi le carica, chi guarda i costi dei mezzi, il commercialista */
+export const EXPENSE_VIEW: Permission[] = ['spese_documenti', 'mezzi_costi', 'mezzi_storni', 'commercialista'];
+
+export function listExpenseDocs(db: DB, user: User, q: { from?: string; to?: string; supplier_id?: string; state?: string; q?: string; vehicle_id?: string; category_id?: string; accounting?: string } = {}) {
+  requireAny(user, EXPENSE_VIEW);
   const where: string[] = [];
   const p: any[] = [];
   if (q.from) { where.push('d.date >= ?'); p.push(q.from); }
   if (q.to) { where.push('d.date <= ?'); p.push(q.to); }
   if (q.supplier_id) { where.push('d.supplier_id = ?'); p.push(Number(q.supplier_id)); }
   if (q.q) { where.push('(lower(d.number) LIKE ? OR lower(p.name) LIKE ? OR EXISTS (SELECT 1 FROM expense_doc_lines l WHERE l.doc_id = d.id AND lower(l.description) LIKE ?))'); p.push(...Array(3).fill(`%${q.q.toLowerCase()}%`)); }
+  if (q.category_id) { where.push('d.category_id = ?'); p.push(Number(q.category_id)); }
+  if (q.accounting) { where.push('d.accounting_status = ?'); p.push(q.accounting); }
   if (q.vehicle_id) { where.push(`EXISTS (SELECT 1 FROM expense_doc_lines l JOIN fleet_costs c ON c.doc_line_id = l.id WHERE l.doc_id = d.id AND c.vehicle_id = ?)`); p.push(Number(q.vehicle_id)); }
-  const rows = all(db, `SELECT d.*, p.name supplier_name, p.vat supplier_vat FROM expense_docs d JOIN parties p ON p.id = d.supplier_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY d.date DESC, d.id DESC LIMIT 500`, ...p)
+  const rows = all(db, `SELECT d.*, p.name supplier_name, p.vat supplier_vat, ec.name category_name FROM expense_docs d JOIN parties p ON p.id = d.supplier_id LEFT JOIN expense_categories ec ON ec.id = d.category_id ${where.length ? 'WHERE ' + where.join(' AND ') : ''} ORDER BY d.date DESC, d.id DESC LIMIT 500`, ...p)
     .map((d) => {
       const s = docState(db, d);
       return { ...d, balanced: s.balanced, to_assign: s.to_assign, counted: s.counted, lines: s.lines.length, proposed: s.lines.filter((l) => !l.done && l.proposed_vehicle_id).length };
@@ -248,8 +260,8 @@ export function listExpenseDocs(db: DB, user: User, q: { from?: string; to?: str
 }
 
 export function expenseDocDetail(db: DB, user: User, id: number) {
-  requireAny(user, ['spese_documenti', 'mezzi_costi', 'mezzi_storni']);
-  const d = one(db, 'SELECT d.*, p.name supplier_name, p.vat supplier_vat, p.address supplier_address, u.full_name user_name FROM expense_docs d JOIN parties p ON p.id = d.supplier_id LEFT JOIN users u ON u.id = d.created_by WHERE d.id = ?', id);
+  requireAny(user, EXPENSE_VIEW);
+  const d = one(db, 'SELECT d.*, ec.name category_name, p.name supplier_name, p.vat supplier_vat, p.address supplier_address, u.full_name user_name FROM expense_docs d JOIN parties p ON p.id = d.supplier_id LEFT JOIN expense_categories ec ON ec.id = d.category_id LEFT JOIN users u ON u.id = d.created_by WHERE d.id = ?', id);
   if (!d) fail('Documento non trovato', 404);
   return { ...d, ...docState(db, d), sign: sign(d.doc_type) };
 }

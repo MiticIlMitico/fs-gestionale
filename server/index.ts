@@ -5,6 +5,8 @@ import { createApp } from './app.js';
 import { seedBase, seedDemo } from './seed.js';
 import { ensureCatalog } from './services/phytoCatalog.js';
 import { seedFleetDdtDemo } from './seedFleetDdt.js';
+import { linkLegacyNames } from './services/customers.js';
+import { loadUser } from './services/auth.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const dbFile = process.env.DB_FILE ?? path.join(root, 'data/gestionale.db');
@@ -17,6 +19,15 @@ if (fresh && process.env.NO_DEMO !== '1') {
 }
 // Demo di parco macchine e registro DDT: solo su un database demo che non li ha ancora
 if (process.env.NO_DEMO !== '1' && seedFleetDdtDemo(db, path.join(root, 'data/uploads'))) console.log('Creati i dati dimostrativi di parco macchine e DDT');
+// Clienti §5.3: vendite e prenotazioni con il solo nome si collegano alle schede (ripetibile, tocca solo i non collegati)
+{
+  const adminId = one(db, 'SELECT u.id FROM users u JOIN profiles p ON p.id = u.profile_id WHERE p.is_admin = 1 ORDER BY u.id LIMIT 1')?.id;
+  const sys = adminId ? loadUser(db, adminId) : null;
+  if (sys) {
+    const r = linkLegacyNames(db, sys);
+    if (r.linked) console.log(`Clienti: collegati ${r.linked} documenti alle schede (${r.created} schede nuove, ${r.pending} da collegare)`);
+  }
+}
 if (ensureCatalog(db)) console.log('Caricato l\'elenco dei prodotti fitosanitari');
 
 const app = createApp(db, {

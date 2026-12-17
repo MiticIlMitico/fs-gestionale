@@ -10,6 +10,8 @@ export interface ParsedDoc {
 export interface ParsedInvoice {
   version: string | null;
   supplier: { name: string; vat: string | null; tax_code: string | null; address: string | null; country: string | null };
+  /** Cessionario o committente: il cliente nelle fatture emesse */
+  buyer: { name: string; vat: string | null; tax_code: string | null; address: string | null; country: string | null } | null;
   docs: ParsedDoc[];
 }
 
@@ -46,22 +48,30 @@ export function isFatturaPA(xml: string) {
 }
 
 /** Legge un file FatturaPA; un file può contenere più fatture (lotto di fatture) */
-export function parseFatturaPA(raw: string): ParsedInvoice {
-  if (!isFatturaPA(raw)) throw new Error('Non è una fattura elettronica FatturaPA');
-  const version = /<(?:\w+:)?FatturaElettronica[^>]*\bversione="([^"]+)"/.exec(raw)?.[1] ?? null;
-  const xml = stripNs(raw);
-  const header = first(xml, 'FatturaElettronicaHeader') ?? '';
-  const ced = first(header, 'CedentePrestatore') ?? '';
-  const anag = first(ced, 'DatiAnagrafici') ?? '';
+/** Dati anagrafici di cedente o cessionario: nome, partita IVA, codice fiscale, indirizzo, paese */
+function partyOf(block: string | null) {
+  const b = block ?? '';
+  const anag = first(b, 'DatiAnagrafici') ?? '';
   const idIva = first(anag, 'IdFiscaleIVA');
   const country = text(idIva, 'IdPaese');
   const code = text(idIva, 'IdCodice');
   const a = first(anag, 'Anagrafica');
   const name = text(a, 'Denominazione') || [text(a, 'Nome'), text(a, 'Cognome')].filter(Boolean).join(' ');
-  const sede = first(ced, 'Sede');
+  const sede = first(b, 'Sede');
   const address = sede
     ? [[text(sede, 'Indirizzo'), text(sede, 'NumeroCivico')].filter(Boolean).join(' '), [text(sede, 'CAP'), text(sede, 'Comune'), text(sede, 'Provincia') && `(${text(sede, 'Provincia')})`].filter(Boolean).join(' '), text(sede, 'Nazione') !== 'IT' ? text(sede, 'Nazione') : null].filter(Boolean).join(', ')
     : null;
+  return { name, vat: code ? `${country && country !== 'IT' ? country : ''}${code}` : null, tax_code: text(anag, 'CodiceFiscale'), address, country: country || (sede ? text(sede, 'Nazione') : null) };
+}
+
+export function parseFatturaPA(raw: string): ParsedInvoice {
+  if (!isFatturaPA(raw)) throw new Error('Non è una fattura elettronica FatturaPA');
+  const version = /<(?:\w+:)?FatturaElettronica[^>]*\bversione="([^"]+)"/.exec(raw)?.[1] ?? null;
+  const xml = stripNs(raw);
+  const header = first(xml, 'FatturaElettronicaHeader') ?? '';
+  const supplier = partyOf(first(header, 'CedentePrestatore'));
+  const buyerBlock = first(header, 'CessionarioCommittente');
+  const buyer = buyerBlock ? partyOf(buyerBlock) : null;
   const docs = blocks(xml, 'FatturaElettronicaBody').map((body): ParsedDoc => {
     const gen = first(first(body, 'DatiGenerali') ?? '', 'DatiGeneraliDocumento') ?? '';
     const typeCode = text(gen, 'TipoDocumento') ?? 'TD01';
@@ -87,7 +97,7 @@ export function parseFatturaPA(raw: string): ParsedInvoice {
     };
   });
   if (!docs.length) throw new Error('Il file non contiene nessuna fattura');
-  return { version, supplier: { name: name || 'Fornitore senza nome', vat: code ? `${country && country !== 'IT' ? country : ''}${code}` : null, tax_code: text(anag, 'CodiceFiscale'), address, country }, docs };
+  return { version, supplier: { ...supplier, name: supplier.name || 'Fornitore senza nome' }, buyer, docs };
 }
 
 const round2 = (n: number) => Math.round((n + Number.EPSILON) * 100) / 100;

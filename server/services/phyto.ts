@@ -6,12 +6,16 @@
 // - Dati del registro europeo (n. registrazione, ora, superficie, fase BBCH, codice EPPO): facoltativi, ma ogni trattamento
 //   dice quali mancano (`missing`) e si possono completare dopo: ogni modifica resta in change_log.
 import { DB, all, one, run, insert, tx } from '../db.js';
-import { User, requirePerm, fail } from '../domain/permissions.js';
+import { User, requirePerm, fail, can } from '../domain/permissions.js';
 import { round2 } from '../domain/costs.js';
 import { shortLotCode, naturalCompare } from '../domain/codes.js';
 import { SEED_UNITS, SUBJECTS, Subject, TREATED_UNITS, TIME_RE, REGISTER_DAYS, daysBetween, doseRate, missingRegisterData, normRegistration, ratePerSqm } from '../domain/phytoRegister.js';
 import { addDays, catalogInfo, evaluate, labelUses, lineage, waitingUntil } from './phytoLabel.js';
 import { logChange, checkDate, nowIso, today, createOp, stockOf, stockByLocation, lotStatus, materialStock, lastPrice } from './core.js';
+import {
+  TREATMENT_REASONS, DISTRIBUTIONS, DOSE_UNITS, DOSE_REFS, adversityText, reentryUntil, reentryProblem, mixCheck, localIso, treatmentStart,
+  ingredients, parseConcentration, equivalentDose, parseTreatmentMessage,
+} from '../domain/agronomy.js';
 
 export const PHYTO_WAREHOUSE = 'fitosanitari';
 export const PHYTO_SECTION = 'fitosanitario';
@@ -79,12 +83,60 @@ export function listProducts(db: DB, user: User) {
     last_purchase: one(db, 'SELECT date FROM material_purchases WHERE material_id = ? ORDER BY date DESC LIMIT 1', m.id)?.date ?? null,
     used_12m: round2(-Number(one(db, "SELECT COALESCE(SUM(qty),0) s FROM material_movements WHERE material_id = ? AND causale IN ('trattamento','storno_trattamento') AND date >= date('now','-12 months')", m.id).s)),
     treatments: Number(one(db, 'SELECT COUNT(*) c FROM phyto_treatment_products tp JOIN phyto_treatments t ON t.id = tp.treatment_id JOIN operations o ON o.id = t.op_id WHERE tp.material_id = ? AND o.reversed_by IS NULL', m.id).c),
-  }));
+    derogations: all(db, 'SELECT * FROM phyto_derogations WHERE material_id = ? AND archived = 0 ORDER BY valid_from DESC', m.id),
+  })).map((m) => ({ ...m, ...minStockOf(db, m.id, m.stock), monthly_use: round2(m.used_12m / 12) }));
+}
+
+// ------------------------------------------------------------------ Scorta minima (§8.2)
+
+/** Scorta minima per sede e sedi sotto la scorta («Da riordinare») */
+export function minStockOf(db: DB, materialId: number, stock: Record<string, number>) {
+  const min = Object.fromEntries(all(db, 'SELECT site_code, qty FROM material_min_stock WHERE material_id = ?', materialId).map((r) => [r.site_code, r.qty]));
+  return { min_stock: min, reorder: Object.keys(min).filter((site) => (stock[site] ?? 0) < min[site]) };
+}
+/** Imposta la scorta minima di un prodotto o di un concime in una sede (vuota la toglie) */
+export function setMinStock(db: DB, user: User, inp: { material_id: number; site_code: string; qty?: number | string | null }) {
+  const m = one(db, 'SELECT * FROM materials WHERE id = ?', Number(inp.material_id));
+  if (!m || !['fitosanitari', 'concimi'].includes(m.warehouse_code)) fail('La scorta minima si imposta per i prodotti fitosanitari e i concimi');
+  if (m.warehouse_code === 'fitosanitari' || !can(user, 'materiali')) requirePerm(user, 'fitosanitario');
+  if (!one(db, 'SELECT 1 FROM sites WHERE code = ?', inp.site_code)) fail('Sede non trovata');
+  const q = num(inp.qty);
+  if (q != null && !(Number.isFinite(q) && q >= 0)) fail('Scorta minima: un numero, 0 o più');
+  return tx(db, () => {
+    const before = one(db, 'SELECT qty FROM material_min_stock WHERE material_id = ? AND site_code = ?', m.id, inp.site_code)?.qty ?? null;
+    if (q == null || q === 0) run(db, 'DELETE FROM material_min_stock WHERE material_id = ? AND site_code = ?', m.id, inp.site_code);
+    else run(db, 'INSERT INTO material_min_stock (material_id, site_code, qty) VALUES (?, ?, ?) ON CONFLICT (material_id, site_code) DO UPDATE SET qty = excluded.qty', m.id, inp.site_code, q);
+    if (before !== (q || null)) logChange(db, user, 'materials', m.id, `min_stock:${inp.site_code}`, before, q || null);
+  });
+}
+/** Prodotti e concimi sotto la scorta minima, per il cruscotto */
+export function belowMinStock(db: DB) {
+  return all(db, `SELECT s.material_id, s.site_code, s.qty min, m.description, m.unit, m.warehouse_code FROM material_min_stock s JOIN materials m ON m.id = s.material_id WHERE m.archived = 0`)
+    .map((r) => ({ ...r, stock: round2(materialStock(db, r.material_id, r.site_code)) })).filter((r) => r.stock < r.min);
+}
+
+// ------------------------------------------------------------------ Deroghe (§8.3, QA-R9)
+
+/** Autorizzazione in deroga inserita a mano: periodo, colture (nomi botanici o codici, separati da virgola), decreto */
+export function saveDerogation(db: DB, user: User, inp: { id?: number; material_id: number; valid_from: string; valid_to: string; crops: string; decree?: string; attachment_url?: string | null; notes?: string; archived?: boolean }) {
+  requirePerm(user, 'fitosanitario');
+  if (inp.id) {
+    const d = one(db, 'SELECT * FROM phyto_derogations WHERE id = ?', inp.id) ?? fail('Deroga non trovata', 404);
+    if (inp.archived !== undefined) { run(db, 'UPDATE phyto_derogations SET archived = ? WHERE id = ?', inp.archived ? 1 : 0, d.id); logChange(db, user, 'phyto_derogations', d.id, 'archived', d.archived, inp.archived ? 1 : 0); }
+    return d.id;
+  }
+  phytoProduct(db, Number(inp.material_id));
+  const from = checkDate(inp.valid_from, 'Deroga valida dal');
+  const to = checkDate(inp.valid_to, 'Deroga valida fino al');
+  if (to < from) fail('La fine della deroga è prima dell\'inizio');
+  const crops = text(inp.crops);
+  if (!crops) fail('Scrivi per quali colture vale la deroga');
+  return insert(db, 'phyto_derogations', { material_id: Number(inp.material_id), valid_from: from, valid_to: to, crops, decree: text(inp.decree) || null, attachment_url: inp.attachment_url || null, notes: text(inp.notes) || null, created_at: nowIso(), created_by: user.id });
 }
 
 // ------------------------------------------------------------------ Ricette
 
-type ItemIn = { material_id: number; dose?: string; qty?: number | string | null };
+type ItemIn = { material_id: number; dose?: string; qty?: number | string | null; dose_value?: number | string | null; dose_unit?: string | null; dose_ref?: string | null };
 
 function normItems(db: DB, items: ItemIn[] | undefined, qtyRequired: boolean) {
   const rows = (items ?? []).filter((i) => i && i.material_id);
@@ -97,9 +149,23 @@ function normItems(db: DB, items: ItemIn[] | undefined, qtyRequired: boolean) {
     const q = num(i.qty);
     if (q == null && qtyRequired) fail(`Scrivi la quantità usata di «${m.description}» (in ${m.unit})`);
     if (q != null && !(Number.isFinite(q) && q > 0)) fail(`Quantità di «${m.description}»: scrivi un numero maggiore di zero`);
-    return { material_id: m.id, description: m.description, unit: m.unit, archived: m.archived, attrs: JSON.parse(m.attrs || '{}'), dose: text(i.dose) || null, qty: q };
+    return { material_id: m.id, description: m.description, unit: m.unit, archived: m.archived, attrs: JSON.parse(m.attrs || '{}'), dose: text(i.dose) || null, qty: q, ...structuredDose(i, m.description) };
   });
 }
+
+/** §7.1: dose strutturata (numero, unità, riferimento). Facoltativa: il campo `dose` di testo resta per i trattamenti vecchi */
+function structuredDose(i: ItemIn, name: string) {
+  const v = num(i.dose_value);
+  if (v == null) return { dose_value: null, dose_unit: null, dose_ref: null };
+  if (!(Number.isFinite(v) && v > 0)) fail(`Dose di «${name}»: scrivi un numero maggiore di zero`);
+  const unit = text(i.dose_unit) || 'g';
+  if (!(DOSE_UNITS as readonly string[]).includes(unit)) fail(`Dose di «${name}»: unità non valida`);
+  const ref = text(i.dose_ref) || 'hl';
+  if (!Object.hasOwn(DOSE_REFS, ref)) fail(`Dose di «${name}»: riferimento non valido`);
+  return { dose_value: v, dose_unit: unit, dose_ref: ref };
+}
+const doseLabel = (p: { dose_value?: number | null; dose_unit?: string | null; dose_ref?: string | null; dose?: string | null }) =>
+  p.dose_value ? `${String(p.dose_value).replace('.', ',')} ${p.dose_unit} ${DOSE_REFS[p.dose_ref as keyof typeof DOSE_REFS] ?? ''}`.trim() : p.dose ?? null;
 
 export function listRecipes(db: DB, user: User) {
   requirePerm(user, 'fitosanitario');
@@ -161,9 +227,22 @@ export interface TreatmentIn {
   /** Obbligatorio se un prodotto non è ammesso quel giorno o la coltura non è in etichetta */
   override_reason?: string | null;
   plan_id?: number | null;
+  /** QA-R4: motivo e gruppo di avversità; `target` resta la descrizione completa */
+  reason?: string | null;
+  adversity_group?: string | null;
+  adversity?: string | null;
+  /** §7.1: miscela e modo di distribuzione */
+  mix_volume_l?: number | string | null;
+  distribution?: string | null;
+  /** QA-R1: rientro scritto a mano; più breve dell'etichetta solo con `reentry_reason` */
+  reentry_hours?: number | string | null;
+  reentry_reason?: string | null;
+  /** §8.4: testo del messaggio da cui è nata la bozza */
+  source_text?: string | null;
 }
 
 const FIELD_LABELS: Record<string, string> = {
+  reason: 'Motivo', adversity_group: 'Gruppo di avversità', adversity: 'Avversità', mix_volume_l: 'Volume della miscela', distribution: 'Distribuzione', reentry_hours: 'Rientro in serra', reentry_until: 'Serra chiusa fino a',
   preharvest_days: 'Tempo di carenza', treated_amount: 'Quanto trattato', treated_unit: 'Unità', start_time: 'Ora di inizio', growth_stage: 'Fase BBCH', operator_id: 'Operatore', advisor: 'Indicato da',
 };
 
@@ -193,10 +272,10 @@ function areaSplit(db: DB, areaIds: number[], inp: Pick<TreatmentIn, 'areas_sqm'
   return { split, warnings };
 }
 
-type RegisterIn = Pick<TreatmentIn, 'advisor' | 'preharvest_days' | 'treated_amount' | 'treated_unit' | 'start_time' | 'growth_stage'>;
+type RegisterIn = Pick<TreatmentIn, 'advisor' | 'preharvest_days' | 'treated_amount' | 'treated_unit' | 'start_time' | 'growth_stage' | 'reason' | 'adversity_group' | 'adversity' | 'mix_volume_l' | 'distribution'>;
 
 /** Controlla i dati del registro (tutti facoltativi) */
-function registerData(inp: RegisterIn, seeds = false) {
+function registerData(inp: RegisterIn, seeds = false, motive: unknown = inp.reason) {
   const preharvest = num(inp.preharvest_days);
   if (preharvest != null && !(Number.isInteger(preharvest) && preharvest >= 0)) fail('Tempo di carenza: scrivi un numero intero di giorni (0 o più)');
   const treated = num(inp.treated_amount);
@@ -207,7 +286,116 @@ function registerData(inp: RegisterIn, seeds = false) {
   if (time && !TIME_RE.test(time)) fail('Ora di inizio: scrivi ore e minuti, es. 07:30');
   const stage = text(inp.growth_stage) || null;
   if (stage && !/^\d{1,2}$/.test(stage)) fail('Fase di sviluppo BBCH: un numero da 0 a 99');
-  return { preharvest_days: preharvest, treated_amount: treated, treated_unit: unit, start_time: time, growth_stage: stage, advisor: text(inp.advisor) || null };
+  const reason = text(motive) || null;
+  if (reason && !Object.hasOwn(TREATMENT_REASONS, reason)) fail('Motivo: preventivo o curativo');
+  const mix = num(inp.mix_volume_l);
+  if (mix != null && !(Number.isFinite(mix) && mix > 0)) fail('Volume della miscela: scrivi i litri, un numero maggiore di zero');
+  const distribution = text(inp.distribution) || null;
+  if (distribution && !(DISTRIBUTIONS as readonly string[]).includes(distribution)) fail('Distribuzione: scelta non valida');
+  return {
+    preharvest_days: preharvest, treated_amount: treated, treated_unit: unit, start_time: time, growth_stage: stage, advisor: text(inp.advisor) || null,
+    reason, adversity_group: text(inp.adversity_group) || null, adversity: text(inp.adversity) || null, mix_volume_l: mix, distribution,
+  };
+}
+
+/** Gruppi di avversità dell'elenco (§5; l'amministratore li modifica) */
+export const adversityGroups = (db: DB, archived = false) => all(db, `SELECT * FROM adversity_groups ${archived ? '' : 'WHERE archived = 0'} ORDER BY sort, name`);
+function checkGroup(db: DB, g: string | null) {
+  if (g && !one(db, 'SELECT 1 FROM adversity_groups WHERE name = ?', g)) fail(`Gruppo di avversità «${g}» non in elenco`);
+}
+
+/**
+ * QA-R1: il rientro è il più lungo in etichetta; si può scrivere più lungo, più breve solo con un motivo.
+ * Restituisce le ore da salvare, il motivo e la riga per change_log.
+ */
+function reentryOf(labelHours: number | null, inp: Pick<TreatmentIn, 'reentry_hours' | 'reentry_reason'>) {
+  const given = num(inp.reentry_hours);
+  if (given != null && !(Number.isFinite(given) && given >= 0)) fail('Rientro in serra: scrivi le ore (0 o più)');
+  const problem = reentryProblem(labelHours, given);
+  const reason = text(inp.reentry_reason) || null;
+  if (problem && !reason) fail(`${problem}: un rientro più breve dell'etichetta vuole un motivo (es. serra aperta d'estate)`);
+  return { hours: given ?? labelHours, label: labelHours, given, reason: problem ? reason : null };
+}
+
+// ------------------------------------------------------------------ Serre chiuse (§3, QA-R2)
+
+/** Serre chiuse in un momento (data e ora locali): trattamenti non stornati con il rientro non ancora passato */
+export function closedAreas(db: DB, at = localIso()) {
+  const rows = all(db, `SELECT t.id, t.date, t.start_time, t.reentry_until, t.reentry_hours, t.site_code, t.target, l.id location_id, l.code, l.site_code loc_site,
+      (SELECT group_concat(coalesce(tp.product_name, m.description), ', ') FROM phyto_treatment_products tp JOIN materials m ON m.id = tp.material_id WHERE tp.treatment_id = t.id) products
+    FROM phyto_treatments t JOIN operations o ON o.id = t.op_id JOIN phyto_treatment_areas ta ON ta.treatment_id = t.id JOIN locations l ON l.id = ta.location_id
+    WHERE o.reversed_by IS NULL AND t.reentry_until IS NOT NULL AND t.reentry_until > ? ORDER BY t.reentry_until DESC`, at)
+    .filter((r) => treatmentStart(r.date, r.start_time) <= at || (!r.start_time && r.date <= at.slice(0, 10)));
+  // Una serra con più trattamenti: vale il rientro che finisce più tardi
+  const byArea = new Map<number, any>();
+  for (const r of rows) if (!byArea.has(r.location_id)) byArea.set(r.location_id, r);
+  const now = new Date(`${at}:00`);
+  return [...byArea.values()].map((r) => ({
+    location_id: r.location_id, site_code: r.loc_site, code: r.code, treatment_id: r.id, products: r.products, target: r.target, until: r.reentry_until as string,
+    hours_left: Math.max(0, Math.round(((new Date(`${r.reentry_until}:00`).getTime() - now.getTime()) / 36e5) * 10) / 10),
+  })).sort((a, b) => a.site_code.localeCompare(b.site_code) || naturalCompare(a.code, b.code));
+}
+/** QA-R2: avvisi per le serre chiuse tra quelle indicate (non bloccano mai) */
+export function closureWarnings(db: DB, locationIds: number[], at = localIso()) {
+  if (!locationIds.length) return [];
+  const areas = new Set(locationIds.map((id) => areaOf(db, id)?.id).filter(Boolean));
+  return closedAreas(db, at).filter((c) => areas.has(c.location_id))
+    .map((c) => `Serra ${c.site_code}-${c.code} chiusa per trattamento fino alle ${c.until.slice(11, 16)} del ${c.until.slice(8, 10)}/${c.until.slice(5, 7)}`);
+}
+
+// ------------------------------------------------------------------ Prodotti equivalenti (§7.2, QA-R7)
+
+/** Prodotti in giacenza con lo stesso principio attivo e la dose equivalente (solo indicazione: vale l'etichetta del prodotto usato) */
+export function equivalents(db: DB, user: User, materialId: number, dose?: number | string | null) {
+  requirePerm(user, 'fitosanitario');
+  const base = phytoProduct(db, materialId);
+  const a = JSON.parse(base.attrs || '{}');
+  const ai = ingredients(a.active_ingredient);
+  if (!ai.length) return { product: base.description, active_ingredient: null, rows: [] };
+  const concA = parseConcentration(a.concentration)[0] ?? null;
+  const d = num(dose);
+  const sites = all(db, 'SELECT code FROM sites WHERE archived = 0').map((x) => x.code);
+  const rows = all(db, 'SELECT * FROM materials WHERE warehouse_code = ? AND archived = 0 AND id <> ?', PHYTO_WAREHOUSE, materialId).flatMap((m) => {
+    const b = JSON.parse(m.attrs || '{}');
+    const bi = ingredients(b.active_ingredient);
+    if (bi.length !== ai.length || !bi.every((x) => ai.includes(x))) return [];
+    const stock = round2(sites.reduce((s, site) => s + materialStock(db, m.id, site), 0));
+    const concB = parseConcentration(b.concentration)[0] ?? null;
+    const sameUnit = concA && concB && concA.unit === concB.unit;
+    return [{ id: m.id, description: m.description, unit: m.unit, active_ingredient: b.active_ingredient, concentration: b.concentration ?? null, stock,
+      equivalent_dose: d != null && sameUnit ? equivalentDose(d, concA!.value, concB!.value) : null }];
+  });
+  return { product: base.description, active_ingredient: a.active_ingredient, concentration: a.concentration ?? null, rows: rows.sort((x, y) => y.stock - x.stock) };
+}
+
+// ------------------------------------------------------------------ Bozza da messaggio (§8.4, QA-R10)
+
+/** Prepara una bozza del modulo da un messaggio. Non salva niente: una persona controlla e registra con tutti i controlli */
+export function draftFromMessage(db: DB, user: User, inp: { text: string; site_code?: string | null }) {
+  requirePerm(user, 'fitosanitario');
+  const msg = text(inp.text);
+  if (!msg) fail('Incolla il testo del messaggio');
+  if (msg.length > 5000) fail('Messaggio troppo lungo: al massimo 5.000 caratteri');
+  const p = parseTreatmentMessage(msg, today());
+  const site = text(inp.site_code) || null;
+  const locs = p.areas.flatMap((code) => all(db, `SELECT id, site_code, code FROM locations WHERE parent_id IS NULL AND upper(code) = ? ${site ? 'AND site_code = ?' : ''}`, code, ...(site ? [site] : [])));
+  const lots = locs.length ? treatableLots(db, user).filter((l) => l.areas.some((a) => locs.some((x) => x.id === a.id))).map((l) => ({ id: l.id, code: l.code, site_code: l.site_code })) : [];
+  const products = all(db, 'SELECT id, description, unit, attrs FROM materials WHERE warehouse_code = ? AND archived = 0', PHYTO_WAREHOUSE);
+  const found: any[] = [];
+  const lower = msg.toLowerCase();
+  for (const m of products) {
+    const a = JSON.parse(m.attrs || '{}');
+    const names = [m.description, ...ingredients(a.active_ingredient)].map((x: string) => x.toLowerCase()).filter((x: string) => x.length >= 4);
+    if (!names.some((n: string) => lower.includes(n))) continue;
+    const dose = p.doses.find((d) => names.some((n: string) => d.name.toLowerCase().includes(n) || n.includes(d.name.toLowerCase())));
+    found.push({ material_id: m.id, description: m.description, unit: m.unit, active_ingredient: a.active_ingredient ?? null, dose_value: dose?.value ?? null, dose_unit: dose?.unit ?? null, dose_ref: dose?.ref ?? null });
+  }
+  const fields = { date: p.date ?? null, start_time: p.start_time ?? null, reason: p.reason ?? null, adversity_group: p.adversity_group ?? null, adversity: p.adversity ?? null, mix_volume_l: p.mix_volume_l ?? null, advisor: p.advisor ?? null };
+  return {
+    draft: { ...fields, lot_ids: lots.map((l) => l.id), products: found, notes: `Dal messaggio: ${msg}`, source_text: msg },
+    lots, areas: locs.map((l) => `${l.site_code}-${l.code}`),
+    unrecognized: [...Object.entries(fields).filter(([, v]) => v == null).map(([k]) => FIELD_LABELS[k] ?? k), !found.length && 'prodotti', !lots.length && 'lotti o serre'].filter(Boolean) as string[],
+  };
 }
 
 /** Controlli su un trattamento non ancora salvato: li usa il modulo mentre si compila */
@@ -216,15 +404,26 @@ export function previewTreatment(db: DB, user: User, inp: Partial<TreatmentIn>) 
   const products = (inp.products ?? []).filter((p) => p.material_id).map((p) => {
     const m = phytoProduct(db, Number(p.material_id));
     const q = num(p.qty);
-    return { material_id: m.id, description: m.description, unit: m.unit, attrs: JSON.parse(m.attrs || '{}'), dose: text(p.dose) || null, qty: q != null && q > 0 ? q : null };
+    let sd: ReturnType<typeof structuredDose> = { dose_value: null, dose_unit: null, dose_ref: null };
+    try { sd = structuredDose(p, m.description); } catch { /* nell'anteprima un dato a metà non è un errore */ }
+    return { material_id: m.id, description: m.description, unit: m.unit, attrs: JSON.parse(m.attrs || '{}'), dose: text(p.dose) || null, qty: q != null && q > 0 ? q : null, ...sd };
   });
   const split = (inp.areas_sqm ?? []).map((a) => num(a.sqm)).filter((v): v is number => v != null && v > 0);
   const seeds = inp.subject === 'sementi';
-  return evaluate(db, {
-    date: checkDate(inp.date || today()), target: text(inp.target), lot_ids: seeds ? [] : (inp.lot_ids ?? []).map(Number), variety_code: seeds ? inp.variety_code : null, products,
+  const date = checkDate(inp.date || today());
+  const out = evaluate(db, {
+    date, target: text(inp.target) || adversityText(inp.adversity_group, inp.adversity), lot_ids: seeds ? [] : (inp.lot_ids ?? []).map(Number), variety_code: seeds ? inp.variety_code : null, products,
     treated_amount: split.length ? split.reduce((s, v) => s + v, 0) : num(inp.treated_amount) || null, treated_unit: split.length ? 'm²' : text(inp.treated_unit) || null,
     given_preharvest: num(inp.preharvest_days),
   });
+  const mix = num(inp.mix_volume_l);
+  const mixWarnings = products.map((p) => mixCheck({ name: p.description, qty: p.qty, unit: p.unit, dose_value: p.dose_value, dose_unit: p.dose_unit, dose_ref: p.dose_ref }, mix)).filter(Boolean) as string[];
+  const given = num(inp.reentry_hours);
+  const hours = given ?? out.reentry_hours;
+  return {
+    ...out, warnings: [...out.warnings, ...mixWarnings],
+    reentry_problem: reentryProblem(out.reentry_hours, given), reentry_until: seeds ? null : reentryUntil(date, text(inp.start_time) || null, hours),
+  };
 }
 
 /** Registra un trattamento eseguito: scarica in automatico i prodotti dalla sede dei lotti. Nessun costo sul lotto. */
@@ -232,7 +431,8 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
   requirePerm(user, 'fitosanitario');
   const date = checkDate(inp.date, 'Data del trattamento');
   if (date > today()) fail('La data è nel futuro: per un trattamento da fare usa «Programmazione»');
-  const target = text(inp.target);
+  // §5: il gruppo (e l'avversità specifica) bastano; `target` resta la descrizione completa
+  const target = text(inp.target) || adversityText(inp.adversity_group, inp.adversity);
   if (!target) fail('Scrivi l\'avversità o il motivo del trattamento');
   const subject = (text(inp.subject) || 'piante') as Subject;
   if (!Object.hasOwn(SUBJECTS, subject)) fail('Cosa hai trattato: scelta non valida');
@@ -243,6 +443,7 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
   if (seeds && !variety) fail('Scegli di quale pianta sono i semi');
   if (seeds && !one(db, 'SELECT 1 FROM sites WHERE code = ?', text(inp.site_code))) fail('Scegli la sede in cui hai trattato i semi');
   const reg = registerData(inp, seeds);
+  checkGroup(db, reg.adversity_group);
 
   return tx(db, () => {
     const lots = ids.map((id) => {
@@ -278,11 +479,16 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
     if (check.blocking.length && !override) fail(`${check.blocking.join('; ')}. Se puoi farlo lo stesso, per esempio per finire le scorte, scrivi il motivo.`);
     reg.preharvest_days ??= check.preharvest_days;
     warnings.push(...check.warnings);
+    const reentry = reentryOf(check.reentry_hours, inp);
+    // QA-R6: con dose per 100 L e volume della miscela si confronta la quantità scaricata (avviso)
+    const mixWarnings = products.map((p) => mixCheck({ name: p.description, qty: p.qty, unit: p.unit, dose_value: p.dose_value, dose_unit: p.dose_unit, dose_ref: p.dose_ref }, reg.mix_volume_l)).filter(Boolean) as string[];
+    warnings.push(...mixWarnings);
     const opId = createOp(db, user, { type: 'trattamento', date, operator: op?.name ?? (text(inp.operator) || user.full_name), notes: target });
     const id = insert(db, 'phyto_treatments', {
       op_id: opId, date, site_code: site, target, recipe_id: recipeId, plan_id: plan?.id ?? null,
-      ...reg, ...op?.row, override_reason: override, subject, variety_code: variety?.code ?? null, reentry_hours: check.reentry_hours,
-      checks: JSON.stringify([...check.blocking, ...check.warnings]), notes: text(inp.notes) || null,
+      ...reg, ...op?.row, override_reason: override, subject, variety_code: variety?.code ?? null, reentry_hours: reentry.hours,
+      reentry_until: seeds ? null : reentryUntil(date, reg.start_time, reentry.hours), source_text: text(inp.source_text) || null,
+      checks: JSON.stringify([...check.blocking, ...check.warnings, ...mixWarnings]), notes: text(inp.notes) || null,
       created_by: user.id, created_at: nowIso(),
     });
     for (const l of lots) {
@@ -292,7 +498,7 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
     for (const [aid] of areas) insert(db, 'phyto_treatment_areas', { treatment_id: id, location_id: aid, sqm: split.get(aid) ?? null });
     for (const p of products) {
       insert(db, 'phyto_treatment_products', {
-        treatment_id: id, material_id: p.material_id, dose: p.dose, qty: p.qty,
+        treatment_id: id, material_id: p.material_id, dose: p.dose ?? doseLabel(p), qty: p.qty, dose_value: p.dose_value, dose_unit: p.dose_unit, dose_ref: p.dose_ref,
         product_name: p.description, registration_no: p.attrs.registration_no || null, active_ingredient: p.attrs.active_ingredient || null,
       });
       // Scarico automatico dalla sede dei lotti (come i vasi nel rinvaso)
@@ -304,7 +510,9 @@ export function registerTreatment(db: DB, user: User, inp: TreatmentIn) {
     if (late > REGISTER_DAYS) warnings.push(`Registrato ${late} giorni dopo il trattamento: il termine è di ${REGISTER_DAYS}. Resta segnalato nel registro.`);
     if (op?.row.operator_license_expires && op.row.operator_license_expires < date) warnings.push(`Il patentino di ${op.name} era scaduto il ${op.row.operator_license_expires.split('-').reverse().join('/')}.`);
     if (plan) run(db, "UPDATE phyto_plans SET status = 'eseguito', treatment_id = ? WHERE id = ?", id, plan.id);
-    return { id, op_id: opId, warnings, reentry_hours: check.reentry_hours, preharvest_until: reg.preharvest_days ? addDays(date, reg.preharvest_days) : null };
+    if (reentry.given != null && reentry.given !== reentry.label)
+      logChange(db, user, 'phyto_treatments', id, 'reentry_hours', reentry.label, reentry.given, reentry.reason ?? 'Rientro più lungo di quello in etichetta');
+    return { id, op_id: opId, warnings, reentry_hours: reentry.hours, reentry_until: reentryUntil(date, reg.start_time, reentry.hours), preharvest_until: reg.preharvest_days ? addDays(date, reg.preharvest_days) : null };
   });
 }
 
@@ -333,7 +541,7 @@ export function reverseTreatment(db: DB, user: User, treatmentId: number, reason
  */
 export function completeTreatment(
   db: DB, user: User, id: number,
-  inp: RegisterIn & Pick<TreatmentIn, 'areas_sqm' | 'operator_id'> & { products?: { id: number; registration_no?: string }[]; reason?: string },
+  inp: RegisterIn & Pick<TreatmentIn, 'areas_sqm' | 'operator_id'> & { products?: { id: number; registration_no?: string }[]; reason?: string; /** QA-R4: il motivo del trattamento (qui `reason` è il motivo della rettifica) */ treatment_reason?: string | null },
 ) {
   requirePerm(user, 'fitosanitario');
   return tx(db, () => {
@@ -341,8 +549,10 @@ export function completeTreatment(
     if (!raw) fail('Trattamento non trovato', 404);
     if (raw.reversed_by) fail('Il trattamento è stornato: i suoi dati non si cambiano più');
     const t = decorate(db, raw);
-    const reg = registerData(inp, t.subject === 'sementi');
-    if (inp.advisor === undefined) reg.advisor = t.advisor ?? null;
+    const reg = registerData(inp, t.subject === 'sementi', inp.treatment_reason ?? null);
+    if (inp.treatment_reason === undefined) reg.reason = t.reason ?? null;
+    for (const k of ['advisor', 'adversity_group', 'adversity', 'mix_volume_l', 'distribution'] as const) if ((inp as any)[k] === undefined) (reg as any)[k] = t[k] ?? null;
+    checkGroup(db, reg.adversity_group);
     const { split, warnings } = areaSplit(db, t.areas.map((a: any) => a.id), inp, reg);
     const changes: { field: string; before: any; after: any; apply: () => void }[] = [];
     const add = (field: string, before: any, after: any, apply: () => void) => { if (String(before ?? '') !== String(after ?? '')) changes.push({ field, before, after, apply }); };
@@ -376,6 +586,11 @@ export function completeTreatment(
       c.apply();
       logChange(db, user, 'phyto_treatments', id, c.field, c.before, c.after, isFix(c) ? reason : 'Dato aggiunto');
     }
+    // L'ora di inizio sposta la fine della chiusura della serra (§3.3)
+    if (changes.some((c) => c.field === 'start_time') && t.reentry_hours != null && t.subject !== 'sementi') {
+      const until = reentryUntil(t.date, reg.start_time, t.reentry_hours);
+      if (until !== t.reentry_until) { run(db, 'UPDATE phyto_treatments SET reentry_until = ? WHERE id = ?', until, id); logChange(db, user, 'phyto_treatments', id, 'reentry_until', t.reentry_until, until, 'Ricalcolato dall\'ora di inizio'); }
+    }
     // Superficie, carenza o n. di registrazione diversi: si rifanno i controlli di etichetta
     if (changes.some((c) => /^(treated_|preharvest|area:|reg:)/.test(c.field))) {
       const products = decorate(db, one(db, `${TREATMENT_SELECT} WHERE t.id = ?`, id)).products.map((p: any) => ({ ...p, attrs: { registration_no: p.registration_no } }));
@@ -408,6 +623,8 @@ const TREATMENT_SELECT = `SELECT t.*, o.operator, o.reversed_by, sv.botanical_na
   LEFT JOIN phyto_operators po ON po.id = t.operator_id
   LEFT JOIN operations ro ON ro.id = o.reversed_by LEFT JOIN users ru ON ru.id = ro.user_id`;
 
+const reasonFrom = (db: DB) => Number(one(db, "SELECT value FROM settings WHERE key = 'reason_required_after'")?.value ?? 0);
+
 function decorate(db: DB, { operator_name, op_license_now, op_expires_now, seed_name, seed_eppo, checks, ...row }: any) {
   // Il patentino di quel giorno; se allora mancava in anagrafica, quello aggiunto dopo
   const t = { ...row, operator: operator_name ?? row.operator, operator_license: row.operator_license ?? op_license_now ?? null, operator_license_expires: row.operator_license ? row.operator_license_expires : op_expires_now ?? null };
@@ -425,6 +642,7 @@ function decorate(db: DB, { operator_name, op_license_now, op_expires_now, seed_
       const rate = doseRate(p.qty, p.unit, t.treated_amount, t.treated_unit);
       return {
         ...p, description: p.product_name ?? p.description, registration_no: p.registration_no || a.registration_no || null, active_ingredient: p.active_ingredient || a.active_ingredient || null,
+        dose: p.dose ?? doseLabel(p), concentration: a.concentration ?? null,
         rate, rate_sqm: ratePerSqm(rate),
       };
     });
@@ -447,7 +665,14 @@ function decorate(db: DB, { operator_name, op_license_now, op_expires_now, seed_
       ...(JSON.parse(checks || '[]') as string[]),
       t.override_reason && `motivo scritto: ${t.override_reason}`,
     ].filter(Boolean) as string[],
-    missing: t.reversed_by ? [] : missingRegisterData({ treated_amount: t.treated_amount, treated_unit: t.treated_unit, products, lots: crop ? [crop] : lots, areas, operator_license: t.operator_license, subject: t.subject }),
+    missing: t.reversed_by ? [] : [
+      ...missingRegisterData({ treated_amount: t.treated_amount, treated_unit: t.treated_unit, products, lots: crop ? [crop] : lots, areas, operator_license: t.operator_license, subject: t.subject }),
+      // QA-R4: solo per i trattamenti registrati dopo l'introduzione di motivo e gruppo
+      ...(t.id > reasonFrom(db) ? [!t.reason && 'motivo', !t.adversity_group && 'gruppo di avversità'].filter(Boolean) as string[] : []),
+    ],
+    reason_label: t.reason ? TREATMENT_REASONS[t.reason as keyof typeof TREATMENT_REASONS] : null,
+    adversity_label: adversityText(t.adversity_group, t.adversity) || t.target,
+    closed: !t.reversed_by && t.reentry_until && t.reentry_until > localIso() ? t.reentry_until : null,
   };
 }
 

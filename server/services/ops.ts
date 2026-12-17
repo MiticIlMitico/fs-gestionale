@@ -3,10 +3,12 @@ import { EVENT_KINDS } from '../domain/fieldEvents.js';
 import { DB, all, one, run, insert, tx } from '../db.js';
 import { User, requirePerm, requireAdmin, fail, can } from '../domain/permissions.js';
 import { costOut, allocate, round2 } from '../domain/costs.js';
+import { resolveCustomer } from './customers.js';
+import { closureWarnings } from './phyto.js';
 import {
   getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosed, refreshClosedMany, nextRootCode, nextChildCode,
   ensureDestination, takeFrom, createOp, addMove, addCost, logChange, createLot, checkDate, posInt, nowIso,
-  lastPrice, getLocation, locationCode, resolvePot, checkPot, lotPotProblem,
+  lastPrice, getLocation, locationCode, resolvePot, checkPot, lotPotProblem, today,
 } from './core.js';
 
 export const SCRAP_REASONS = ['moria', 'malattia', 'qualita'] as const;
@@ -131,7 +133,10 @@ export function moveLots(db: DB, user: User, inp: { moves: MoveInput[]; date: st
   const date = checkDate(inp.date);
   if (!inp.moves?.length) fail('Nessun lotto da spostare');
   return tx(db, () => {
-    const opId = createOp(db, user, { type: 'spostamento', date, operator: inp.operator, notes: inp.notes });
+    // Agronomo QA-R2: partenza o arrivo in una serra chiusa per trattamento avvisa, non blocca; resta nelle note
+    const closure = date === today() ? closureWarnings(db, inp.moves.flatMap((m) => [Number(m.from_location_id), Number(m.to_location_id)]).filter(Boolean)) : [];
+    const notes = [inp.notes, closure.length && `Confermato in serra chiusa: ${closure.join('; ')}`].filter(Boolean).join('\n') || undefined;
+    const opId = createOp(db, user, { type: 'spostamento', date, operator: inp.operator, notes });
     let scrapOp: number | null = null;
     const closed: { id: number; code: string }[] = [];
     for (const m of inp.moves) {
@@ -159,7 +164,7 @@ export function moveLots(db: DB, user: User, inp: { moves: MoveInput[]; date: st
       }
       closed.push(...refreshClosedMany(db, [lot.id]));
     }
-    return { op_id: opId, scrap_op_id: scrapOp, closed_lots: closed };
+    return { op_id: opId, scrap_op_id: scrapOp, closed_lots: closed, warnings: closure };
   });
 }
 
@@ -580,7 +585,7 @@ export function addNote(db: DB, user: User, lotId: number, text: string, photo?:
   insert(db, 'lot_notes', { lot_id: lotId, text: (text ?? '').trim(), photo: photo || null, created_at: nowIso(), user_id: user.id });
 }
 
-export function addReservation(db: DB, user: User, lotId: number, inp: { customer: string; qty: number; delivery_date?: string }) {
+export function addReservation(db: DB, user: User, lotId: number, inp: { customer: string; party_id?: number | null; qty: number; delivery_date?: string }) {
   requirePerm(user, 'prenotazioni');
   return tx(db, () => {
     const lot = getLot(db, lotId);
@@ -590,8 +595,9 @@ export function addReservation(db: DB, user: User, lotId: number, inp: { custome
     const avail = stockOf(db, lotId) - reservedOf(db, lotId);
     if (qty > avail) fail(`Disponibile insufficiente: ${avail} pz (giacenza meno prenotazioni attive)`);
     if (inp.delivery_date) checkDate(inp.delivery_date, 'Data di consegna');
+    const party = resolveCustomer(db, user, { party_id: inp.party_id, customer: inp.customer });
     return insert(db, 'reservations', {
-      lot_id: lotId, customer: inp.customer.trim(), qty, delivery_date: inp.delivery_date || null, status: 'attiva', created_at: nowIso(), created_by: user.id,
+      lot_id: lotId, customer: inp.customer.trim(), party_id: party.id, qty, delivery_date: inp.delivery_date || null, status: 'attiva', created_at: nowIso(), created_by: user.id,
     });
   });
 }

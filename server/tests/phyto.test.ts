@@ -40,7 +40,7 @@ const receive = (qty: number, area = 'S3', site = 'IT-001', price = 1) =>
     rows: [{ article_code: 'V09-FICBEN', qty, unit_price: price, allocations: [{ location_id: loc(site, area), qty }] }],
   }).lots[0];
 const product = (name = 'Fungicida', unit = 'L', stock = 5, site = 'IT-001') => {
-  const id = saveMaterial(db, admin, { warehouse_code: 'fitosanitari', description: name, package: 'flacone 1 L', registration_no: '123', unit }) as number;
+  const id = saveMaterial(db, admin, { warehouse_code: 'fitosanitari', description: name, package: 'flacone 1 L', active_ingredient: 'rame', registration_no: '123', unit }) as number;
   if (stock) addPurchase(db, admin, { date: '2026-05-01', material_id: id, qty: stock, unit_price: 20, site_code: site });
   return id;
 };

@@ -75,7 +75,7 @@ export function mountFleetDdt(r: Router, db: DB, wrap: Wrap, uploadsDir: string)
   r.get('/fleet/meta', wrap((req: Req) => {
     fleet.requireFleetView(req.user);
     return {
-      categories: fleet.listCategories(db), expense_categories: fleet.listExpenseCategories(db), deadline_types: fleet.listDeadlineTypes(db),
+      categories: fleet.listCategories(db), expense_categories: fleet.listExpenseCategories(db), general_categories: fleet.listExpenseCategories(db, 'generale'), deadline_types: fleet.listDeadlineTypes(db),
       templates: fleet.listTemplates(db), settings: fleet.fleetSettings(db), status_label: fleet.STATUS_LABEL, job_types: fleet.JOB_TYPES,
       fuels: fleet.FUELS, ownership: fleet.OWNERSHIP, priorities: fleet.PRIORITIES, doc_types: exp.DOC_TYPES,
     };
@@ -124,7 +124,7 @@ export function mountFleetDdt(r: Router, db: DB, wrap: Wrap, uploadsDir: string)
       const d = decodeFile(f);
       return { name: d.name, data: d.data };
     });
-    return exp.importInvoices(db, req.user, files, (xml) => store(Buffer.from(xml, 'utf8'), 'xml'));
+    return exp.importInvoices(db, req.user, files, (xml) => store(Buffer.from(xml, 'utf8'), 'xml'), { category_id: req.body.category_id ? Number(req.body.category_id) : null });
   }));
   r.post('/fleet/expense-lines/:id/assign', wrap((req: Req) => exp.assignDocLine(db, req.user, id(req), req.body)));
   r.post('/fleet/costs', wrap((req: Req) => exp.addCostLine(db, req.user, req.body)));

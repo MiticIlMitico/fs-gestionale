@@ -7,7 +7,7 @@ import { useFetch, Card, Stat, LotCode, Loading, ErrorBox, Empty, cx, Button, us
 import { PotPicker, defaultPotFor } from '../components/LotActions';
 import { api } from '../lib/api';
 import { WelcomeCard } from '../components/Welcome';
-import { PhytoDueCard } from './Phyto';
+import { PhytoDueCard, ClosedAreas } from './Phyto';
 
 // Palette validata (dataviz): carichi, vendite, scarti
 const SERIES = [
@@ -370,6 +370,8 @@ export default function Dashboard() {
   return (
     <div className="mx-auto max-w-[1400px] px-4 pb-16 pt-2 sm:px-6 lg:px-8">
       <WelcomeCard />
+      {/* Agronomo QA-R2: chi entra in serra lo vede subito */}
+      <ClosedAreas className="mb-4" />
       {/* Banner */}
       <section className="hero-bg @container relative overflow-hidden rounded-[28px] p-5 shadow-[var(--shadow-card)] sm:p-8 lg:p-10">
         <div className="grid items-center gap-8 @3xl:grid-cols-[minmax(0,1fr)_minmax(0,420px)] @3xl:gap-10 @5xl:grid-cols-[minmax(0,1fr)_minmax(0,500px)]">
@@ -416,6 +418,7 @@ export default function Dashboard() {
       {/* Numeri e andamento */}
       <SectionTitle title="Come sta andando" sub="Numeri di oggi e movimenti degli ultimi 12 mesi." />
       <HomeAlerts fleet={d.fleet} ddt={d.ddt} />
+      {can('fitosanitario') && <ReorderCard />}
       <div className="grid grid-cols-2 gap-4 md:grid-cols-4">
         <Stat icon={<Boxes size={18} />} label="Lotti aperti" value={n(d.totals.open_lots)} sub={`${d.totals.articles} articoli attivi`} />
         <Stat icon={<Bookmark size={18} />} label="Pezzi prenotati" value={n(d.totals.reserved)} sub="su prenotazioni attive" />
@@ -536,5 +539,23 @@ export default function Dashboard() {
         </ul>
       </Card>
     </div>
+  );
+}
+
+/** Prodotti fitosanitari e concimi sotto la scorta minima di una sede (§6) */
+function ReorderCard() {
+  const { data } = useFetch<any[]>('/phyto/below-min');
+  if (!data?.length) return null;
+  return (
+    <Card title="Da riordinare" sub="Prodotti sotto la scorta minima della sede" className="mb-4">
+      <ul className="grid gap-x-6 gap-y-1.5 text-[13.5px] sm:grid-cols-2">
+        {data.map((r) => (
+          <li key={`${r.material_id}-${r.site_code}`} className="flex justify-between gap-3">
+            <Link to={r.warehouse_code === 'fitosanitari' ? `/quaderno-di-campagna/prodotti/${r.material_id}` : `/materiali/m/${r.material_id}`} className="font-semibold hover:underline">{r.description}</Link>
+            <span className="num text-ink-2">{r.site_code}: {String(r.stock).replace('.', ',')} / min {String(r.min).replace('.', ',')} {r.unit}</span>
+          </li>
+        ))}
+      </ul>
+    </Card>
   );
 }

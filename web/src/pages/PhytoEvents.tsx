@@ -1,17 +1,17 @@
 // Quaderno di campagna › Attività: concimazioni, irrigazioni, operazioni colturali. Il modulo è lo stesso su computer e telefono.
 import { useEffect, useState } from 'react';
-import { Droplets, FlaskConical, Scissors, Plus, Repeat, Undo2, CheckCircle2, Trash2, Pencil, MessageCircle, List } from 'lucide-react';
+import { Waves, Droplets, FlaskConical, Scissors, Plus, Repeat, Undo2, CheckCircle2, Trash2, Pencil, MessageCircle, List } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, date, today } from '../lib/format';
 import { useFetch, Card, Field, Input, Select, Textarea, Button, ErrorBox, Modal, Checkbox, Badge, Loading, Empty, FormSection, RequiredNote, useAction, useToast, cx } from '../components/ui';
-import { EVENT_KINDS, EventKind, FERT_METHODS, FERT_UNITS, FIELD_JOBS, WATER_METHODS, WATER_SOURCES, WATER_UNITS, shareText } from '../../../server/domain/fieldEvents';
+import { EVENT_KINDS, EventKind, FERTIGATION_METHODS, WATER_PURPOSES, FERT_METHODS, FERT_UNITS, FIELD_JOBS, WATER_METHODS, WATER_SOURCES, WATER_UNITS, shareText } from '../../../server/domain/fieldEvents';
 import { LotPicker } from './Phyto';
 import { Operator, OperatorField, matchOperator } from './PhytoMaster';
 import { AdvisorField } from './PhytoLabel';
 
-const ICON = { concimazione: FlaskConical, irrigazione: Droplets, operazione: Scissors } as const;
-const TONE = { concimazione: 'bg-leaf-soft text-leaf-2', irrigazione: 'bg-sky-soft text-sky', operazione: 'bg-amber-soft text-amber' } as const;
+const ICON = { fertirrigazione: Waves, concimazione: FlaskConical, irrigazione: Droplets, operazione: Scissors } as const;
+const TONE = { fertirrigazione: 'bg-sky-soft text-leaf-2', concimazione: 'bg-leaf-soft text-leaf-2', irrigazione: 'bg-sky-soft text-sky', operazione: 'bg-amber-soft text-amber' } as const;
 const it = (v: any) => (v == null ? '' : String(v).replace('.', ','));
 type Fert = { id: number; description: string; archived: number; attrs: Record<string, any> };
 type Row = { material_id: string; qty: string; unit: string };
@@ -73,6 +73,7 @@ function FertilizerList({ onClose }: { onClose: () => void }) {
 const blank = (operator: string) => ({
   date: today(), start_time: '', site: '', location_ids: [] as number[], lot_ids: [] as number[], operator, operator_id: '', advisor: '', notes: '',
   products: [emptyRow()], method: '', water: '', volume: '', volume_unit: 'L', minutes: '', source: '', job: '',
+  ec: '', ph: '', purpose: 'normale', acid: '', acid_product: '', acid_qty: '', acid_unit: 'L',
 });
 type Form = ReturnType<typeof blank>;
 
@@ -84,7 +85,7 @@ export function EventForm({ compact, repeat, onDone }: { compact?: boolean; repe
   const { data: ferts, reload: reloadFerts } = useFetch<Fert[]>('/materials', { warehouse: 'concimi' });
   const { data: recent, reload: reloadRecent } = useFetch<any[]>('/phyto/events');
   const { data: lots } = useFetch<any[]>('/phyto/lots');
-  const [kind, setKind] = useState<EventKind>('concimazione');
+  const [kind, setKind] = useState<EventKind>('fertirrigazione');
   const [f, setF] = useState<Form>(() => blank(user?.full_name ?? ''));
   const [newFert, setNewFert] = useState<number | null>(null);
   const [saved, setSaved] = useState<any>(null);
@@ -98,7 +99,7 @@ export function EventForm({ compact, repeat, onDone }: { compact?: boolean; repe
     set({
       site: e.site_code, location_ids: e.areas.map((a: any) => a.id), lot_ids: [], advisor: e.advisor ?? '', notes: e.notes ?? '',
       products: e.products.length ? e.products.map((p: any) => ({ material_id: String(p.material_id), qty: it(p.qty), unit: p.unit })) : [emptyRow()],
-      method: e.data.method ?? '', water: it(e.data.water), volume: it(e.data.volume), volume_unit: e.data.volume_unit ?? 'L', minutes: it(e.data.minutes), source: e.data.source ?? '', job: e.data.job ?? '',
+      method: e.data.method ?? '', ec: it(e.data.ec), ph: it(e.data.ph), purpose: e.data.purpose ?? 'normale', acid: e.data.acid == null ? '' : e.data.acid ? 'acidificata' : 'pulita', acid_product: e.data.acid_product ?? '', acid_qty: it(e.data.acid_qty), acid_unit: e.data.acid_unit ?? 'L', water: it(e.data.water), volume: it(e.data.volume), volume_unit: e.data.volume_unit ?? 'L', minutes: it(e.data.minutes), source: e.data.source ?? '', job: e.data.job ?? '',
     });
   };
   // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -115,6 +116,8 @@ export function EventForm({ compact, repeat, onDone }: { compact?: boolean; repe
   const submit = () => run(async () => {
     const r = await api('/phyto/events', { body: { ...f, location_ids: f.lot_ids.length ? [] : f.location_ids, kind, operator_id: operatorId === 'altro' ? null : Number(operatorId), products: f.products.filter((p) => p.material_id).map((p) => ({ ...p, material_id: Number(p.material_id) })) } });
     toast(`${EVENT_KINDS[kind]} registrata`);
+    // QA-R2: serra chiusa per un trattamento: si registra lo stesso, ma si avvisa
+    for (const w of r.warnings ?? []) toast(w, 'err', 9000);
     setF({ ...blank(user?.full_name ?? ''), site });
     reloadRecent();
     if (compact) (setSaved(r.event), window.scrollTo(0, 0));
@@ -136,7 +139,7 @@ export function EventForm({ compact, repeat, onDone }: { compact?: boolean; repe
 
   return (
     <div className="space-y-4">
-      <div role="radiogroup" aria-label="Cosa hai fatto" className="grid grid-cols-3 gap-2">
+      <div role="radiogroup" aria-label="Cosa hai fatto" className="grid grid-cols-2 gap-2 sm:grid-cols-4">
         {(Object.keys(EVENT_KINDS) as EventKind[]).map((k) => {
           const I = ICON[k];
           return (
@@ -178,7 +181,7 @@ export function EventForm({ compact, repeat, onDone }: { compact?: boolean; repe
         <LotPicker lots={lots} selected={f.lot_ids} onChange={(lot_ids) => set({ lot_ids })} required={false} />
       </FormSection>
 
-      {kind === 'concimazione' && (
+      {(kind === 'concimazione' || kind === 'fertirrigazione') && (
         <div className="space-y-3">
           {f.products.map((r, i) => (
             <div key={i} className="grid grid-cols-[minmax(0,1fr)_84px] gap-3 rounded-2xl bg-white p-3 ring-1 ring-line sm:grid-cols-[minmax(0,2fr)_minmax(0,1fr)_90px_auto]">
@@ -202,7 +205,29 @@ export function EventForm({ compact, repeat, onDone }: { compact?: boolean; repe
           <Field label="Come"><Select value={f.method} onChange={(e) => set({ method: e.target.value })}><option value="">Scegli…</option>{FERT_METHODS.map((x) => <option key={x}>{x}</option>)}</Select></Field>
           <Field label="Litri d'acqua"><Input inputMode="decimal" value={f.water} onChange={(e) => set({ water: e.target.value })} placeholder="es. 500" /></Field>
         </>}
+        {kind === 'fertirrigazione' && <>
+          <Field label="Litri d'acqua" required hint="Serve per la concentrazione"><Input inputMode="decimal" value={f.water} onChange={(e) => set({ water: e.target.value })} placeholder="es. 1000" /></Field>
+          <Field label="Sistema"><Select value={f.method} onChange={(e) => set({ method: e.target.value })}><option value="">Scegli…</option>{FERTIGATION_METHODS.map((x) => <option key={x}>{x}</option>)}</Select></Field>
+          <Field label="EC (mS/cm)"><Input inputMode="decimal" value={f.ec} onChange={(e) => set({ ec: e.target.value })} placeholder="es. 1,8" /></Field>
+          <Field label="pH"><Input inputMode="decimal" value={f.ph} onChange={(e) => set({ ph: e.target.value })} placeholder="es. 6,2" /></Field>
+          <Field label="Durata (minuti)"><Input inputMode="decimal" value={f.minutes} onChange={(e) => set({ minutes: e.target.value })} /></Field>
+        </>}
         {kind === 'irrigazione' && <>
+          <fieldset className="col-span-2">
+            <legend className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Scopo</legend>
+            <div className="flex gap-2">{Object.entries(WATER_PURPOSES).map(([k, v]) => (
+              <label key={k} className={cx('inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-3 text-[13px] font-semibold ring-1', f.purpose === k ? 'bg-sky-soft ring-sky' : 'bg-white ring-line hover:bg-paper')}>
+                <input type="radio" name="purpose" checked={f.purpose === k} onChange={() => set({ purpose: k })} />{v}
+              </label>
+            ))}</div>
+          </fieldset>
+          {f.purpose === 'lavaggio' && <>
+            <Field label="Acqua del lavaggio" required><Select value={f.acid} onChange={(e) => set({ acid: e.target.value })}><option value="">Scegli…</option><option value="pulita">Pulita</option><option value="acidificata">Acidificata</option></Select></Field>
+            {f.acid === 'acidificata' && <>
+              <Field label="Acido usato"><Input value={f.acid_product} onChange={(e) => set({ acid_product: e.target.value })} placeholder="es. acido nitrico" /></Field>
+              <Field label="Quantità di acido"><div className="flex gap-2"><Input inputMode="decimal" className="min-w-0 flex-1" value={f.acid_qty} onChange={(e) => set({ acid_qty: e.target.value })} aria-label="Quantità di acido" /><Select className="w-20 shrink-0" value={f.acid_unit} onChange={(e) => set({ acid_unit: e.target.value })} aria-label="Unità dell'acido">{FERT_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</Select></div></Field>
+            </>}
+          </>}
           <Field label="Durata (minuti)"><Input inputMode="decimal" value={f.minutes} onChange={(e) => set({ minutes: e.target.value })} placeholder="es. 20" /></Field>
           <Field label="Quantità d'acqua"><div className="flex gap-2"><Input inputMode="decimal" className="min-w-0 flex-1" value={f.volume} onChange={(e) => set({ volume: e.target.value })} placeholder="es. 800" aria-label="Quantità d'acqua" /><Select className="w-20 shrink-0" value={f.volume_unit} onChange={(e) => set({ volume_unit: e.target.value })} aria-label="Unità">{WATER_UNITS.map((u) => <option key={u} value={u}>{u}</option>)}</Select></div></Field>
           <Field label="Sistema"><Select value={f.method} onChange={(e) => set({ method: e.target.value })}><option value="">Scegli…</option>{WATER_METHODS.map((x) => <option key={x}>{x}</option>)}</Select></Field>

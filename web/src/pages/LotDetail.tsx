@@ -6,6 +6,7 @@ import { api, uploadImage } from '../lib/api';
 import { n, date, dateTime, eur, eur3, ORIGIN_LABEL, causale, KIND_LABEL, REASON_LABEL, COST_KIND, OP_LABEL, today, monthLabel } from '../lib/format';
 import { LotDdtCard } from './Ddt';
 import { useFetch, PageHeader, Card, Badge, LotCode, Loading, ErrorBox, Th, Td, Button, Tabs, Input, Textarea, Field, Modal, useAction, useToast, Empty, cx, InfoBox, MenuButton, MenuItem } from '../components/ui';
+import { PartyPicker } from './Ddt';
 import { RepotModal, ScrapModal, TransferModal, AdjustModal, BlockModal, LabelModal, MergeModal, MoveModal } from '../components/LotActions';
 import GenealogyTree from '../components/GenealogyTree';
 import { LotTreatments } from './Phyto';
@@ -86,7 +87,7 @@ export default function LotDetail() {
   // «Dividi prima il lotto» (Quaderno di campagna, D2): /lotti/:id?azione=dividi apre il rinvaso nello stesso articolo
   const [modal, setModal] = useState<any>(() => (params.get('azione') === 'dividi' ? { t: 'split' } : null));
   const [note, setNote] = useState('');
-  const [res, setRes] = useState({ customer: '', qty: '', delivery_date: '' });
+  const [res, setRes] = useState({ customer: '', party_id: null as number | null, qty: '', delivery_date: '' });
   const [fc, setFc] = useState({ qty: '', period_from: '', period_to: '', customer_market: '' });
   const act = useAction();
   const { meta } = useAuth();
@@ -303,13 +304,12 @@ export default function LotDetail() {
             {can('prenotazioni') && (
               <Card title="Nuova prenotazione">
                 <div className="space-y-3">
-                  <Field label="Cliente"><Input list="customers" value={res.customer} onChange={(e) => setRes({ ...res, customer: e.target.value })} /></Field>
-                  <datalist id="customers">{meta?.customers.map((c) => <option key={c} value={c} />)}</datalist>
+                  <Field label="Cliente"><PartyPicker role="customer" value={{ id: res.party_id, name: res.customer }} onChange={(p) => setRes({ ...res, customer: p.name, party_id: p.id })} /></Field>
                   <div className="grid grid-cols-2 gap-3">
                     <Field label="Quantità" hint={`Disponibile ${n(lot.available)}`}><Input type="number" value={res.qty} onChange={(e) => setRes({ ...res, qty: e.target.value })} /></Field>
                     <Field label="Consegna prevista"><Input type="date" min={today()} value={res.delivery_date} onChange={(e) => setRes({ ...res, delivery_date: e.target.value })} /></Field>
                   </div>
-                  <Button variant="primary" disabled={!open} loading={act.busy} onClick={() => act.run(async () => { await api(`/lots/${lot.id}/reservations`, { body: res }); setRes({ customer: '', qty: '', delivery_date: '' }); reload(); toast('Prenotazione registrata'); })}>Prenota</Button>
+                  <Button variant="primary" disabled={!open} loading={act.busy} onClick={() => act.run(async () => { await api(`/lots/${lot.id}/reservations`, { body: res }); setRes({ customer: '', party_id: null, qty: '', delivery_date: '' }); reload(); toast('Prenotazione registrata'); })}>Prenota</Button>
                   <ErrorBox>{act.error}</ErrorBox>
                   <p className="text-[12px] text-ink-3">Una prenotazione non sposta pezzi: riduce il disponibile. Con la vendita si chiude da sola.</p>
                 </div>

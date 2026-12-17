@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef, FormEvent, ReactNode } from 'react';
 import { BrowserRouter, Routes, Route, NavLink, Navigate, Link, useLocation, useNavigate } from 'react-router-dom';
 import {
-  Home, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan, FileText, Truck, Ship, CalendarClock, Users2,
+  Home, Briefcase, Contact, FolderTree, Boxes, PackagePlus, Sprout, ClipboardCheck, Receipt, History, Tag, Leaf, MapPin, Package, Calculator, Users, Smartphone, LogOut, Menu, X, Search, BookOpen, SprayCan, FileText, Truck, Ship, CalendarClock, Users2,
 } from 'lucide-react';
 import { AuthProvider, useAuth } from './lib/auth';
 import { api } from './lib/api';
@@ -31,6 +31,8 @@ import Fleet, { VehicleDetail, FleetAgenda, FleetSettings } from './pages/Fleet'
 import { FleetExpenses, FleetCosts } from './pages/FleetMoney';
 import DdtRegister, { DdtForm, DdtDetail } from './pages/Ddt';
 import Shipments, { ShipmentDetail, ShipmentDeadlines, ShipmentRules, Parties } from './pages/Shipments';
+import Customers, { CustomerDetail, CustomerUnlinked } from './pages/Customers';
+import Accountant from './pages/Accountant';
 const FLEET_PERMS = ['mezzi_vedi', 'mezzi_anagrafica', 'mezzi_chiusura', 'mezzi_letture', 'mezzi_guasti', 'mezzi_interventi', 'mezzi_piani', 'mezzi_scadenze', 'spese_documenti', 'spese_senza_documento', 'mezzi_storni', 'mezzi_costi', 'mezzi_trimestre', 'mezzi_impostazioni'];
 const DDT_PERMS = ['ddt', 'ddt_annulla', 'fascicoli', 'ddt_export', 'vendite', 'carico'];
 
@@ -106,6 +108,7 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/carico/acquisto', label: 'Arrivo merce', hint: 'Registra le piante arrivate da un fornitore', icon: PackagePlus, perm: 'carico' },
       { to: '/carico/talea', label: 'Nuove talee', hint: 'Crea un lotto di talee messe a radicare', icon: Sprout, perm: 'carico' },
       { to: '/vendite', label: 'Vendite', hint: 'Scarica dal magazzino le piante vendute', icon: Receipt, perm: 'vendite' },
+      { to: '/clienti', label: 'Clienti', hint: 'Schede dei clienti con storico, note e legende colorate', icon: Contact, perm: 'clienti' },
       { to: '/documenti-vendita', label: 'Documenti di vendita', hint: 'DDT e fatture emessi: filtri, export per il commercialista, DDT in fattura differita', icon: FileText, perm: 'vendite' },
       { to: '/inventario', label: 'Inventario', hint: 'Inserisci i conteggi fatti in serra', icon: ClipboardCheck, perm: 'rettifiche' },
       { to: '/quaderno-di-campagna', label: 'Quaderno di campagna', hint: 'Trattamenti sui lotti, prodotti ammessi, ricette, programmazione ed export', icon: SprayCan, perm: 'fitosanitario' },
@@ -137,7 +140,14 @@ const NAV: { title?: string; items: NavItem[] }[] = [
       { to: '/costi', label: 'Costi', hint: 'Luce, acqua, manodopera e costo per pianta', icon: Calculator, perm: 'vedi_costi' },
     ],
   },
-  { title: 'Amministrazione', items: [{ to: '/utenti', label: 'Utenti e permessi', hint: 'Chi può fare cosa', icon: Users, admin: true }] },
+  {
+    title: 'Amministrazione',
+    items: [
+      { to: '/spese', label: 'Fatture ricevute', hint: 'Archivio unico delle fatture dei fornitori, con la categoria', icon: Receipt, perm: 'spese_documenti' },
+      { to: '/commercialista', label: 'Per il commercialista', hint: 'Fatture, DDT, documenti mancanti e zip del periodo', icon: Briefcase, any: ['commercialista', 'vendite'] },
+      { to: '/utenti', label: 'Utenti e permessi', hint: 'Chi può fare cosa', icon: Users, admin: true },
+    ],
+  },
 ];
 
 function GlobalSearch() {
@@ -335,6 +345,11 @@ function Routed() {
               <Route path="/spedizioni/scadenze" element={<Guard any={DDT_PERMS}><ShipmentDeadlines /></Guard>} />
               <Route path="/spedizioni/regole" element={<Guard any={DDT_PERMS}><ShipmentRules /></Guard>} />
               <Route path="/spedizioni/:id" element={<Guard any={DDT_PERMS}><ShipmentDetail /></Guard>} />
+              <Route path="/clienti" element={<Guard perm="clienti"><Customers /></Guard>} />
+              <Route path="/clienti/da-collegare" element={<Guard any={['clienti_modifica', 'vettori']}><CustomerUnlinked /></Guard>} />
+              <Route path="/clienti/:id" element={<Guard perm="clienti"><CustomerDetail /></Guard>} />
+              <Route path="/spese" element={<Guard perm="spese_documenti"><FleetExpenses general /></Guard>} />
+              <Route path="/commercialista" element={<Guard any={['commercialista', 'vendite']}><Accountant /></Guard>} />
               <Route path="/anagrafiche" element={<Guard any={['vettori', 'ddt', 'fascicoli', 'spese_documenti']}><Parties /></Guard>} />
               <Route path="/utenti" element={<Guard admin><UsersPage /></Guard>} />
               <Route path="/guida" element={<Guide />} />

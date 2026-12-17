@@ -65,7 +65,8 @@ export function saveCategory(db: DB, user: User, inp: { id?: number; name: strin
     return insert(db, 'vehicle_categories', { name, type: inp.type });
   });
 }
-export const listExpenseCategories = (db: DB) => all(db, 'SELECT * FROM expense_categories ORDER BY id');
+/** Categorie dei costi dei mezzi; quelle «generali» (Commercialista §4.2) servono solo all'archivio delle fatture ricevute */
+export const listExpenseCategories = (db: DB, scope: 'mezzi' | 'generale' = 'mezzi') => all(db, 'SELECT * FROM expense_categories WHERE scope = ? ORDER BY id', scope);
 export function saveExpenseCategory(db: DB, user: User, inp: { id?: number; name: string; active?: boolean }) {
   requirePerm(user, 'mezzi_impostazioni');
   const name = String(inp.name ?? '').trim();

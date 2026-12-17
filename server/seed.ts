@@ -4,7 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { DB, one, insert, openDb, all, tx } from './db.js';
+import { DB, one, insert, openDb, all, tx, ensureAccountantProfile } from './db.js';
 import { hashPassword, loadUser } from './services/auth.js';
 import { DEFAULT_WAREHOUSES, saveMaterial, addPurchase, distributePurchase } from './services/materials.js';
 import { saveVariety, saveArticle, updateLocation } from './services/master.js';
@@ -30,6 +30,7 @@ export function seedBase(db: DB) {
   for (let i = 1; i <= 13; i++) insert(db, 'locations', { site_code: 'IT-002', level: 'area', code: `T${i}`, type: 'terrazza', sqm: 400 });
   for (const w of DEFAULT_WAREHOUSES) insert(db, 'material_warehouses', { ...w, system: 1 });
   setSetting(db, 'indirect_method', 'pezzi_giorno');
+  ensureAccountantProfile(db);
 }
 
 // ------------------------------------------------------------------ Demo
@@ -62,11 +63,14 @@ function seedDemoInner(db: DB) {
   const operatore = prof('Operatore serra', ['carico', 'sposta', 'scarta', 'fitosanitario']);
   const commerciale = prof('Ufficio commerciale', ['prenotazioni', 'vendite', 'vedi_costi']);
   const contabile = prof('Amministrazione costi', ['costi_indiretti', 'vedi_costi', 'materiali']);
+  // Commercialista: profilo creato all'avvio (solo lettura dei documenti e «registrata»)
+  const accountant = one(db, "SELECT id FROM profiles WHERE name = 'Commercialista'").id as number;
   const users = [
     ['marco', 'Marco Rinaldi', capo],
     ['luca', 'Luca Ferri', operatore],
     ['giulia', 'Giulia Conti', commerciale],
     ['sara', 'Sara Bellini', contabile],
+    ['studio', 'Studio commercialista (prova)', accountant],
   ] as const;
   for (const [u, n, p] of users) insert(db, 'users', { username: u, full_name: n, password_hash: hashPassword(DEMO_PASSWORDS.others), profile_id: p, active: 1, created_at: nowIso() });
   void ALL_PERMISSIONS;
@@ -93,7 +97,7 @@ function seedDemoInner(db: DB) {
   const fungi = m('fitosanitari', 'Fungicida di esempio (demo)', { package: 'flacone 1 L', active_ingredient: 'principio attivo di esempio', registration_no: 'DEMO-0001' }, 'L');
   const insect = m('fitosanitari', 'Insetticida di esempio (demo)', { package: 'flacone 500 ml', active_ingredient: 'principio attivo di esempio', registration_no: 'DEMO-0002' }, 'L');
   const acari = m('fitosanitari', 'Acaricida di esempio (demo)', { package: 'busta 1 kg', active_ingredient: 'principio attivo di esempio' }, 'kg');
-  const oil = m('fitosanitari', 'Olio bianco di esempio (demo)', { package: 'tanica 5 L' }, 'L');
+  const oil = m('fitosanitari', 'Olio bianco di esempio (demo)', { package: 'tanica 5 L', no_active_ingredient: 1 }, 'L');
 
   const buyPallets = (date: string, material: number, pallets: number, ppp: number, price: number, split: [number, number], supplier: string) => {
     const id = addPurchase(db, admin, { date, supplier, material_id: material, pallets, pcs_per_pallet: ppp, unit_price: price, document: `DDT ${supplier.slice(0, 3).toUpperCase()}-${Math.floor(rnd() * 900 + 100)}` }) as number;

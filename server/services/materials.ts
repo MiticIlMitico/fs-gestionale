@@ -77,6 +77,12 @@ function undistributed(db: DB, materialId: number): number {
   return bought - dist;
 }
 
+const withNoAi = (attrs: Record<string, any>, warehouse: string, noAi: boolean) => {
+  if (warehouse !== 'fitosanitari') return attrs;
+  const { no_active_ingredient: _x, ...rest } = attrs;
+  return noAi ? { ...rest, no_active_ingredient: 1 } : rest;
+};
+
 export function saveMaterial(db: DB, user: User, inp: any) {
   const w = one(db, 'SELECT * FROM material_warehouses WHERE code = ?', inp.warehouse_code);
   if (!w) requirePerm(user, 'materiali');
@@ -88,6 +94,14 @@ export function saveMaterial(db: DB, user: User, inp: any) {
   const cfg = warehouseConfig(w);
   const norm = normalizeMaterialFields(cfg, inp);
   if ('error' in norm) return fail(norm.error!);
+  // QA-R3: un prodotto fitosanitario ha il principio attivo, salvo la casella «senza principio attivo» (corroboranti, bagnanti)
+  let noAi = false;
+  if (w.code === 'fitosanitari') {
+    const prev = inp.id ? JSON.parse(one(db, 'SELECT attrs FROM materials WHERE id = ?', inp.id)?.attrs || '{}') : {};
+    noAi = !!(inp.no_active_ingredient ?? inp.attrs?.no_active_ingredient ?? prev.no_active_ingredient);
+    if (!norm.attrs.active_ingredient && !noAi) fail('Scrivi il principio attivo, oppure spunta «senza principio attivo» (corroboranti, bagnanti)');
+    if (noAi && norm.attrs.active_ingredient) noAi = false;
+  }
   if (inp.id) {
     const before = one(db, 'SELECT * FROM materials WHERE id = ?', inp.id);
     if (!before) fail('Materiale non trovato', 404);
@@ -99,7 +113,7 @@ export function saveMaterial(db: DB, user: User, inp: any) {
     const kept = Object.fromEntries(Object.entries(JSON.parse(before.attrs || '{}')).filter(([k]) => !cfg.fields.some((f) => f.key === k)));
     const row: Record<string, any> = {
       description: inp.description.trim(), diameter: before.diameter, color: before.color, ...norm.columns,
-      attrs: JSON.stringify({ ...kept, ...norm.attrs }),
+      attrs: JSON.stringify(withNoAi({ ...kept, ...norm.attrs }, w.code, noAi)),
       notes: inp.notes?.trim() || null, archived: inp.archived ? 1 : 0,
     };
     tx(db, () => {
@@ -111,7 +125,7 @@ export function saveMaterial(db: DB, user: User, inp: any) {
   }
   return insert(db, 'materials', {
     warehouse_code: w.code, description: inp.description.trim(), diameter: null, color: null, ...norm.columns,
-    attrs: JSON.stringify(norm.attrs), unit: (cfg.unit && inp.unit?.trim()) || (w.mode === 'pezzo' ? 'pz' : 'unità'),
+    attrs: JSON.stringify(withNoAi(norm.attrs, w.code, noAi)), unit: (cfg.unit && inp.unit?.trim()) || (w.mode === 'pezzo' ? 'pz' : 'unità'),
     notes: inp.notes?.trim() || null, created_at: nowIso(),
   });
 }

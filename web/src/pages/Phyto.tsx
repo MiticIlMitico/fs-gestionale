@@ -2,7 +2,7 @@
 // Un trattamento vale per l'intero lotto (D2); i prodotti si scaricano da soli dalla sede dei lotti; si corregge con lo storno.
 import { Fragment, useEffect, useMemo, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
-import { SprayCan, Plus, ShoppingCart, Trash2, Undo2, CalendarClock, CheckCircle2, Search, X, Split, BookOpen, Pencil, Play, Download, ListChecks, Calculator } from 'lucide-react';
+import { SprayCan, MessageSquareText, Share2, DoorClosed, Repeat, Plus, ShoppingCart, Trash2, Undo2, CalendarClock, CheckCircle2, Search, X, Split, BookOpen, Pencil, Play, Download, ListChecks, Calculator } from 'lucide-react';
 import { useAuth } from '../lib/auth';
 import { api } from '../lib/api';
 import { n, date, eur3, today } from '../lib/format';
@@ -18,16 +18,19 @@ import { SUBJECTS, Subject } from '../../../server/domain/phytoRegister';
 import { parseDose, qtyFromDose } from '../../../server/domain/phytoLabel';
 import { RegisterFields, treatedWhat, CompleteModal, ChangesModal, ExportModal, areasOf, emptyRegister, registerPayload } from './PhytoRegister';
 import { PhytoMaster, OperatorField, Operator, matchOperator } from './PhytoMaster';
+import { TREATMENT_REASONS, DISTRIBUTIONS, DOSE_UNITS, DOSE_REFS, reentryLabel, treatmentShareText } from '../../../server/domain/agronomy';
 
 type Tab = 'registra' | 'attivita' | 'prodotti' | 'ammessi' | 'ricette' | 'cronologia' | 'programmazione' | 'azienda';
 type PhytoLot = { id: number; code: string; short_code: string; article_code: string; article_desc: string; variety_name: string; site_code: string; status: string; stock: number; areas: { id: number; code: string }[] };
-type Product = { id: number; description: string; unit: string; archived: number; attrs: Record<string, any>; stock: Record<string, number>; last_price: number; last_purchase: string | null; used_12m: number; treatments: number; label_uses: number; catalog: { registration_no: string; name: string; expires_on: string | null; state: 'ammesso' | 'scaduto' | 'revocato' | 'sospeso' } | null };
-type Item = { material_id: string; dose: string; qty: string };
+type Product = { min_stock?: Record<string, number>; reorder?: string[]; monthly_use?: number; derogations?: any[]; id: number; description: string; unit: string; archived: number; attrs: Record<string, any>; stock: Record<string, number>; last_price: number; last_purchase: string | null; used_12m: number; treatments: number; label_uses: number; catalog: { registration_no: string; name: string; expires_on: string | null; state: 'ammesso' | 'scaduto' | 'revocato' | 'sospeso' } | null };
+type Item = { material_id: string; dose: string; qty: string; dose_value?: string; dose_unit?: string; dose_ref?: string };
 
 const qtyFmt = (v: number | null | undefined, unit?: string) => (v == null ? '–' : `${String(Math.round(v * 1000) / 1000).replace('.', ',')}${unit ? ' ' + unit : ''}`);
 /** Serre e terrazze in ordine naturale: S1, S2 … S10 */
 const sortAreas = <T extends { site_code: string; code: string }>(a: T[]) => [...a].sort((x, y) => x.site_code.localeCompare(y.site_code) || x.code.localeCompare(y.code, 'it', { numeric: true }));
-const emptyItem = (): Item => ({ material_id: '', dose: '', qty: '' });
+const emptyItem = (): Item => ({ material_id: '', dose: '', qty: '', dose_value: '', dose_unit: 'g', dose_ref: 'hl' });
+/** Dose scritta dai tre campi (QA-R6): per 100 L resta calcolabile («20 g/hl») */
+const doseText = (v?: string, u?: string, r?: string) => (v ? (r === 'hl' ? `${v} ${u}/hl` : `${v} ${u} ${DOSE_REFS[r as keyof typeof DOSE_REFS] ?? ''}`.trim()) : '');
 const addDays = (d: string, k: number) => {
   const x = new Date(d + 'T00:00:00Z');
   x.setUTCDate(x.getUTCDate() + k);
@@ -60,6 +63,7 @@ export default function Phyto() {
           <li>Con <b>Esporta</b> scarichi il registro in PDF, Excel, CSV o JSON, per periodo, sede, serra e coltura.</li>
         </ul>}
       />
+      <ClosedAreas />
       <Tabs value={tab} onChange={setTab} tabs={[
         { id: 'registra', label: 'Registra trattamento' },
         { id: 'attivita', label: 'Attività' },
@@ -172,10 +176,13 @@ export function LotPicker({ lots, selected, onChange, invalid, required = true }
 
 // ------------------------------------------------------------------ Registra trattamento
 
-function ProductRows({ items, setItems, products, site, requireQty, amount }: { /** Quanto si tratta, per calcolare la quantità dalla dose */ amount?: { value: number; unit: string }; items: Item[]; setItems: (x: Item[]) => void; products: Product[] | null; site?: string; requireQty: boolean }) {
+function ProductRows({ items, setItems, products, site, requireQty, amount, mix: mixProp, setMix: setMixProp }: { /** Quanto si tratta, per calcolare la quantità dalla dose */ amount?: { value: number; unit: string }; items: Item[]; setItems: (x: Item[]) => void; products: Product[] | null; site?: string; requireQty: boolean; mix?: string; setMix?: (v: string) => void }) {
   const active = (products ?? []).filter((p) => !p.archived);
   const set = (i: number, patch: Partial<Item>) => setItems(items.map((x, j) => (j === i ? { ...x, ...patch } : x)));
-  const [mix, setMix] = useState('');
+  const [mixLocal, setMixLocal] = useState('');
+  const mix = mixProp ?? mixLocal;
+  const setMix = setMixProp ?? setMixLocal;
+  const [equiv, setEquiv] = useState<{ id: number; dose: string } | null>(null);
   const perLitre = !!amount && amount.unit !== 'L' && items.some((x) => /\/h?l$/i.test(parseDose(x.dose)?.unit ?? ''));
   return (
     <div className="space-y-3">
@@ -197,9 +204,19 @@ function ProductRows({ items, setItems, products, site, requireQty, amount }: { 
                 {active.map((x) => <option key={x.id} value={x.id}>{x.description}{site ? ` · ${qtyFmt(x.stock[site], x.unit)} a ${site}` : ` (${x.unit})`}</option>)}
               </Select>
             </Field>
-            <Field label="Dose">
-              <Input value={it.dose} onChange={(e) => set(i, { dose: e.target.value })} placeholder="es. 2 ml/L" />
-            </Field>
+            <fieldset className="min-w-0">
+              <legend className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Dose</legend>
+              {it.dose && !it.dose_value ? (
+                <div className="flex gap-1.5"><Input aria-label="Dose (testo)" value={it.dose} onChange={(e) => set(i, { dose: e.target.value })} /><Button size="sm" variant="ghost" onClick={() => set(i, { dose: '' })}>Struttura</Button></div>
+              ) : (
+                <div className="grid grid-cols-[minmax(0,1fr)_auto] gap-1.5">
+                  <Input aria-label="Quantità della dose" inputMode="decimal" value={it.dose_value ?? ''} placeholder="es. 20"
+                    onChange={(e) => set(i, { dose_value: e.target.value, dose: doseText(e.target.value, it.dose_unit, it.dose_ref) })} />
+                  <Select aria-label="Unità della dose" value={it.dose_unit ?? 'g'} onChange={(e) => set(i, { dose_unit: e.target.value, dose: doseText(it.dose_value, e.target.value, it.dose_ref) })}>{DOSE_UNITS.map((u) => <option key={u}>{u}</option>)}</Select>
+                  <Select aria-label="Riferimento della dose" className="col-span-2" value={it.dose_ref ?? 'hl'} onChange={(e) => set(i, { dose_ref: e.target.value, dose: doseText(it.dose_value, it.dose_unit, e.target.value) })}>{Object.entries(DOSE_REFS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</Select>
+                </div>
+              )}
+            </fieldset>
             <Field label={`Quantità usata${p ? ` (${p.unit})` : ''}`} required={requireQty}
               error={over ? `Giacenza a ${site}: ${qtyFmt(stock, p!.unit)}. Si registra lo stesso, ma la giacenza andrà sotto zero.` : null}
               hint={p && site ? `In giacenza a ${site}: ${qtyFmt(stock, p.unit)}` : undefined}>
@@ -208,13 +225,20 @@ function ProductRows({ items, setItems, products, site, requireQty, amount }: { 
             <div className="col-span-2 flex items-end sm:col-span-1">
               <Button variant="ghost" size="sm" icon={<Trash2 size={14} />} disabled={items.length === 1} onClick={() => setItems(items.filter((_, j) => j !== i))} aria-label={`Togli il prodotto ${i + 1}`}>Togli</Button>
             </div>
+            {p && (
+              <div className="col-span-full flex flex-wrap items-center gap-2 text-[12px] text-ink-3">
+                {p.attrs.active_ingredient ? <span>Principio attivo: <b className="text-ink-2">{p.attrs.active_ingredient}</b>{p.attrs.concentration ? ` · ${p.attrs.concentration}` : ''}</span> : <span>Principio attivo non indicato</span>}
+                {p.attrs.active_ingredient && <Button size="sm" variant="ghost" icon={<Repeat size={13} />} onClick={() => setEquiv({ id: p.id, dose: it.dose_value ?? '' })}>Equivalenti</Button>}
+              </div>
+            )}
             {calc != null && calcText !== it.qty && <div className="col-span-full"><Button size="sm" variant="lime" icon={<Calculator size={13} />} onClick={() => set(i, { qty: calcText })}>Usa la quantità calcolata: {qtyFmt(calc, p!.unit)}</Button><span className="ml-2 text-[12px] text-ink-3 num">{it.dose} × {qtyFmt(base!.value, base!.unit)}</span></div>}
             {dose && calc == null && !litres && !(base && base.value > 0) && <p className="col-span-full text-[12px] text-ink-3">Scrivi quanto hai trattato nei dati per il registro: la quantità si calcola dalla dose.</p>}
           </div>
         );
       })}
-      {perLitre && <Field label="Litri di miscela preparati" hint="Serve solo a calcolare la quantità dalla dose" className="max-w-xs"><Input inputMode="decimal" value={mix} onChange={(e) => setMix(e.target.value)} placeholder="es. 100" /></Field>}
+      {(perLitre || mixProp !== undefined) && <Field label="Litri di miscela preparati" hint="Con la dose per 100 L il programma controlla che la quantità torni" className="max-w-xs"><Input inputMode="decimal" value={mix} onChange={(e) => setMix(e.target.value)} placeholder="es. 350" /></Field>}
       <Button size="sm" icon={<Plus size={14} />} onClick={() => setItems([...items, emptyItem()])}>Aggiungi un prodotto</Button>
+      {equiv && <EquivalentsModal id={equiv.id} dose={equiv.dose} onClose={() => setEquiv(null)} onPick={(m, dose) => { const i = items.findIndex((x) => x.material_id === String(equiv.id)); if (i >= 0) set(i, { material_id: String(m), ...(dose != null && { dose_value: String(dose).replace('.', ','), dose: doseText(String(dose).replace('.', ','), items[i].dose_unit, items[i].dose_ref) }) }); setEquiv(null); }} />}
     </div>
   );
 }
@@ -227,7 +251,11 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
   const { data: products, reload: reloadProducts } = useFetch<Product[]>('/phyto/products');
   const { data: recipes } = useFetch<any[]>('/phyto/recipes');
   const { data: operators } = useFetch<Operator[]>('/phyto/operators');
-  const blank = () => ({ date: today(), lot_ids: [] as number[], recipe_id: '', target: '', operator: user?.full_name ?? '', operator_id: '', advisor: '', subject: 'piante' as Subject, variety_code: '', site_code: '', override_reason: '', notes: '', ...emptyRegister(), plan_id: '' });
+  const blank = () => ({ date: today(), lot_ids: [] as number[], recipe_id: '', target: '', operator: user?.full_name ?? '', operator_id: '', advisor: '', subject: 'piante' as Subject, variety_code: '', site_code: '', override_reason: '', notes: '', ...emptyRegister(), plan_id: '',
+    reason: '', adversity_group: '', adversity: '', mix_volume_l: '', distribution: '', reentry_hours: '', reentry_reason: '', source_text: '' });
+  const { data: groups } = useFetch<{ id: number; name: string }[]>('/phyto/adversity-groups');
+  const [fromMsg, setFromMsg] = useState(false);
+  const [share, setShare] = useState<string | null>(null);
   const [f, setF] = useState(blank);
   const [items, setItems] = useState<Item[]>([emptyItem()]);
   const { data: varieties } = useFetch<{ code: string; botanical_name: string }[]>('/phyto/eppo');
@@ -262,9 +290,9 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
   const areas = areasOf(meta?.locations, chosen.flatMap((l) => l.areas));
   // Finché non si sceglie altro, l'operatore è chi sta scrivendo, se è in anagrafica
   const operatorId = f.operator_id || String(matchOperator(operators, f.operator)?.id ?? 'altro');
-  const used = items.filter((i) => i.material_id).map((i) => ({ material_id: Number(i.material_id), dose: i.dose, qty: i.qty }));
+  const used = items.filter((i) => i.material_id).map((i) => ({ material_id: Number(i.material_id), dose: i.dose, qty: i.qty, dose_value: i.dose_value || null, dose_unit: i.dose_value ? i.dose_unit : null, dose_ref: i.dose_value ? i.dose_ref : null }));
   const reg = registerPayload(f, areas);
-  const payload = { ...f, ...reg, areas: undefined, lot_ids: seeds ? [] : f.lot_ids, variety_code: seeds ? f.variety_code : null, site_code: seeds ? f.site_code : null, products: used };
+  const payload = { ...f, ...reg, areas: undefined, reason: f.reason || null, adversity_group: f.adversity_group || null, mix_volume_l: f.mix_volume_l || null, distribution: f.distribution || null, reentry_hours: f.reentry_hours || null, reentry_reason: f.reentry_reason || null, source_text: f.source_text || null, lot_ids: seeds ? [] : f.lot_ids, variety_code: seeds ? f.variety_code : null, site_code: seeds ? f.site_code : null, products: used };
   const treated = reg.areas_sqm.length ? { value: reg.areas_sqm.reduce((s, a) => s + (Number(String(a.sqm).replace(',', '.')) || 0), 0), unit: 'm²' } : { value: Number(f.treated_amount.replace(',', '.')) || 0, unit: f.treated_unit };
   // Gli stessi controlli del server, mentre si compila: elenco del Ministero ed etichetta
   const ready = used.length > 0 && !!f.date && (seeds ? !!f.variety_code : f.lot_ids.length > 0);
@@ -287,6 +315,12 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
       },
     });
     toast(`Trattamento registrato su ${seeds ? 'sementi' : chosen.length === 1 ? '1 lotto' : `${chosen.length} lotti`}: prodotti scaricati dalla sede ${site}`);
+    // §3.2: il testo per la chat del gruppo, con il rientro in serra
+    setShare(treatmentShareText({
+      date: f.date, start_time: f.start_time || null, site_code: site ?? '', areas: seeds ? [] : areas, operator: f.operator, advisor: f.advisor || null,
+      products: used.map((u) => { const pr = products?.find((x) => x.id === u.material_id); return { description: pr?.description ?? '', active_ingredient: pr?.attrs.active_ingredient ?? null, dose: u.dose || null }; }),
+      reason: f.reason || null, adversity_label: [f.adversity_group, f.adversity].filter(Boolean).join(' – ') || null, target: f.target || null, reentry_until: r.reentry_until ?? null,
+    }));
     const after = [r.reentry_hours && `si rientra dopo ${String(r.reentry_hours).replace('.', ',')} ore`, r.preharvest_until && `carenza fino al ${date(r.preharvest_until)}`].filter(Boolean).join(', ');
     if (after) toast(`Ricorda: ${after}`, 'ok', 9000);
     for (const w of r.warnings ?? []) toast(w, 'err', 9000);
@@ -338,12 +372,47 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
           {(recipes ?? []).filter((r) => !r.archived || String(r.id) === f.recipe_id).map((r) => <option key={r.id} value={r.id}>{r.name}</option>)}
         </Select>
       </Field>
-      <Field label="Avversità o motivo" required className="col-span-2"><Input value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} placeholder="es. afidi, oidio, prevenzione" /></Field>
+      <fieldset className="col-span-2">
+        <legend className="mb-1.5 text-[12.5px] font-semibold text-ink-2">Motivo <span className="text-rust">*</span></legend>
+        <div className="flex gap-2">{Object.entries(TREATMENT_REASONS).map(([k, v]) => (
+          <label key={k} className={cx('inline-flex min-h-10 flex-1 cursor-pointer items-center justify-center gap-2 rounded-xl px-3 text-[13px] font-semibold ring-1', f.reason === k ? 'bg-leaf-soft ring-leaf' : 'bg-white ring-line hover:bg-paper')}>
+            <input type="radio" name="reason" className="accent-[var(--color-leaf)]" checked={f.reason === k} onChange={() => setF({ ...f, reason: k })} />{v}
+          </label>
+        ))}</div>
+      </fieldset>
+      <Field label="Gruppo di avversità" required><Select value={f.adversity_group} onChange={(e) => setF({ ...f, adversity_group: e.target.value })}><option value="">Scegli…</option>{(groups ?? []).map((g) => <option key={g.id} value={g.name}>{g.name}</option>)}</Select></Field>
+      <Field label="Avversità specifica" hint="Facoltativa"><Input value={f.adversity} onChange={(e) => setF({ ...f, adversity: e.target.value })} placeholder="es. oidio, afide verde" /></Field>
+      {f.target && <Field label="Descrizione" className="col-span-2" hint="Dalla ricetta o dal piano"><Input value={f.target} onChange={(e) => setF({ ...f, target: e.target.value })} /></Field>}
+      <Field label="Distribuzione" className="col-span-2 md:col-span-1"><Select value={f.distribution} onChange={(e) => setF({ ...f, distribution: e.target.value })}><option value="">Non indicata</option>{DISTRIBUTIONS.map((d) => <option key={d}>{d}</option>)}</Select></Field>
       <OperatorField operators={operators} id={operatorId} name={f.operator} onChange={(id, name) => setF({ ...f, operator_id: id, operator: name })} className="col-span-2" />
       <AdvisorField operators={operators} value={f.advisor} onChange={(advisor) => setF({ ...f, advisor })} className="col-span-2" />
     </div>
   );
   const override = <CheckBox check={check} reason={f.override_reason} onReason={(override_reason) => setF({ ...f, override_reason })} />;
+  // QA-R1: il rientro in serra sta in alto, ben visibile; si cambia a mano (più breve dell'etichetta solo con il motivo)
+  const pc = check as any;
+  const reentry = !seeds && (f.lot_ids.length > 0 || pc?.reentry_until || f.reentry_hours) ? (
+    <div className="rounded-2xl bg-amber-soft p-3 ring-1 ring-amber/30">
+      <div className="flex flex-wrap items-end gap-3">
+        <div className="flex min-w-[220px] flex-1 items-start gap-2 text-[14px] text-ink"><DoorClosed size={18} className="mt-0.5 shrink-0 text-amber" aria-hidden />
+          <div><b>Rientro in serra</b>{pc?.reentry_until ? <> dalle <b>{reentryLabel(pc.reentry_until)}</b></> : ' da calcolare'}
+            <div className="text-[12px] text-ink-2">{pc?.reentry_hours != null ? `Etichetta: ${String(pc.reentry_hours).replace('.', ',')} ore` : 'Etichetta senza rientro inserito: scrivi le ore se servono'}{f.start_time ? '' : ' · senza ora di inizio si conta dal giorno dopo'}</div></div>
+        </div>
+        <Field label="Ore di rientro" className="w-36"><Input inputMode="decimal" value={f.reentry_hours} placeholder={pc?.reentry_hours != null ? String(pc.reentry_hours) : 'es. 24'} onChange={(e) => setF({ ...f, reentry_hours: e.target.value })} /></Field>
+      </div>
+      {pc?.reentry_problem && <Field label="Motivo del rientro più breve" required className="mt-2" error={pc.reentry_problem}><Input value={f.reentry_reason} onChange={(e) => setF({ ...f, reentry_reason: e.target.value })} /></Field>}
+    </div>
+  ) : null;
+  const msgButton = <Button icon={<MessageSquareText size={15} />} onClick={() => setFromMsg(true)}>Da messaggio</Button>;
+  const applyDraft = (d: any) => {
+    setF((c) => ({ ...c, date: d.date ?? c.date, start_time: d.start_time ?? c.start_time, reason: d.reason ?? c.reason, adversity_group: d.adversity_group ?? c.adversity_group, adversity: d.adversity ?? c.adversity,
+      mix_volume_l: d.mix_volume_l != null ? String(d.mix_volume_l).replace('.', ',') : c.mix_volume_l, advisor: d.advisor ?? c.advisor, lot_ids: d.lot_ids?.length ? d.lot_ids : c.lot_ids, notes: d.notes ?? c.notes, source_text: d.source_text ?? '' }));
+    if (d.products?.length) setItems(d.products.map((p: any) => ({ material_id: String(p.material_id), qty: '', dose_value: p.dose_value != null ? String(p.dose_value).replace('.', ',') : '', dose_unit: p.dose_unit ?? 'g', dose_ref: p.dose_ref ?? 'hl', dose: doseText(p.dose_value != null ? String(p.dose_value).replace('.', ',') : '', p.dose_unit ?? 'g', p.dose_ref ?? 'hl') })));
+  };
+  const modals = <>
+    {fromMsg && <MessageDraftModal site={site} onClose={() => setFromMsg(false)} onApply={(d) => { applyDraft(d); setFromMsg(false); }} />}
+    {share && <ShareModal text={share} onClose={() => setShare(null)} />}
+  </>;
   const optional = (
     <FormSection title="Dati per il registro" sub={compact ? "anche dopo" : "si possono completare anche dopo"} defaultOpen={!compact}>
       <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
@@ -363,30 +432,107 @@ export function RegisterTreatment({ planId, recipeId, onDone, compact }: { planI
     return (
       <div className="space-y-4">
         {f.plan_id && <InfoBox tone="leaf">Stai registrando un trattamento programmato.</InfoBox>}
+        <div className="flex justify-end">{msgButton}</div>
+        {reentry}
         {lotsBlock}
         {detailsBlock}
-        <div><div className="mb-2 text-[13px] font-bold">Prodotti</div><ProductRows items={items} setItems={setItems} products={products} site={site} requireQty amount={treated} />{override}</div>
+        <div><div className="mb-2 text-[13px] font-bold">Prodotti</div><ProductRows items={items} setItems={setItems} products={products} site={site} requireQty amount={treated} mix={f.mix_volume_l} setMix={(mix_volume_l) => setF((c) => ({ ...c, mix_volume_l }))} />{override}</div>
         {optional}
         <ErrorBox>{error}</ErrorBox>
         {footer}
+        {modals}
       </div>
     );
   return (
     <div className="space-y-4">
       {f.plan_id && <InfoBox tone="leaf">Stai registrando come eseguito un trattamento programmato: controlla lotti e quantità, poi premi <b>Registra trattamento</b>.</InfoBox>}
+      <div className="flex flex-wrap items-center justify-between gap-2"><p className="text-[13px] text-ink-3">Hai il trattamento in un messaggio dell'agronomo? Incollalo: il programma prepara il modulo, tu controlli.</p>{msgButton}</div>
+      {reentry}
       <Card title="1. Cosa hai trattato" sub={seeds ? 'Le sementi non hanno lotto: si indica la pianta' : 'Solo lotti aperti. Il trattamento vale per tutto il lotto.'}>
         <div className="space-y-3">{lotsBlock}</div>
       </Card>
       <Card title="2. Quando, perché e chi">{detailsBlock}</Card>
       <Card title="3. Prodotti usati" sub={site ? `Escono dal magazzino della sede ${site}` : 'Escono dal magazzino della sede dei lotti'}>
-        <ProductRows items={items} setItems={setItems} products={products} site={site} requireQty amount={treated} />
+        <ProductRows items={items} setItems={setItems} products={products} site={site} requireQty amount={treated} mix={f.mix_volume_l} setMix={(mix_volume_l) => setF((c) => ({ ...c, mix_volume_l }))} />
         {override}
         {products && !products.filter((p) => !p.archived).length && <p className="mt-2 text-[12.5px] text-ink-3">Non c'è ancora nessun prodotto: aggiungilo dalla scheda <b>Prodotti ammessi</b>.</p>}
       </Card>
       {optional}
       <ErrorBox>{error}</ErrorBox>
       {footer}
+      {modals}
     </div>
+  );
+}
+
+// ------------------------------------------------------------------ Agronomo: serre chiuse, equivalenti, bozza da messaggio, condivisione
+
+/** Serre chiuse adesso per un trattamento (QA-R2): si vedono in Home, qui e sul telefono */
+export function ClosedAreas({ className }: { className?: string }) {
+  const { data } = useFetch<any[]>('/phyto/closed');
+  if (!data?.length) return null;
+  return (
+    <div className={cx('mb-3 flex flex-wrap items-center gap-2', className)} role="status">
+      {data.map((a) => (
+        <span key={a.location_id} className="inline-flex items-center gap-1.5 rounded-full bg-rust-soft px-3 py-1 text-[12.5px] font-semibold text-rust" title={`${a.products ?? ''} · ${a.target ?? ''}`}>
+          <DoorClosed size={14} aria-hidden /> {a.site_code}-{a.code} chiusa fino alle {reentryLabel(a.until)}
+        </span>
+      ))}
+    </div>
+  );
+}
+
+function EquivalentsModal({ id, dose, onClose, onPick }: { id: number; dose: string; onClose: () => void; onPick: (materialId: number, dose: number | null) => void }) {
+  const { data, error } = useFetch<any>(`/phyto/products/${id}/equivalents`, { dose: dose.replace(',', '.') });
+  return (
+    <Modal title="Prodotti con lo stesso principio attivo" sub={data ? `${data.product}: ${data.active_ingredient ?? 'principio attivo non indicato'}${data.concentration ? ` (${data.concentration})` : ''}` : undefined} onClose={onClose} footer={<Button onClick={onClose}>Chiudi</Button>}>
+      <ErrorBox>{error}</ErrorBox>
+      {!data ? <Loading /> : !data.rows.length ? <Empty>Nessun altro prodotto in magazzino con lo stesso principio attivo.</Empty> : (
+        <ul className="divide-y divide-line">{data.rows.map((r: any) => (
+          <li key={r.id} className="flex flex-wrap items-center gap-3 py-2.5 text-[13.5px]">
+            <div className="min-w-[200px] flex-1"><b>{r.description}</b><div className="text-[12px] text-ink-3">{r.concentration ?? 'concentrazione non indicata'} · in giacenza {qtyFmt(r.stock, r.unit)}</div></div>
+            {r.equivalent_dose != null && <span className="num text-[13px]">dose equivalente <b>{String(r.equivalent_dose).replace('.', ',')}</b></span>}
+            <Button size="sm" onClick={() => onPick(r.id, r.equivalent_dose)}>Usa questo</Button>
+          </li>
+        ))}</ul>
+      )}
+      <p className="mt-3 text-[12px] text-ink-3">La dose equivalente è una proporzione sulla concentrazione: controlla sempre l'etichetta del prodotto.</p>
+    </Modal>
+  );
+}
+
+/** §8.4 (QA-R10): dal testo del messaggio a una bozza del modulo. Regole locali, nessun servizio esterno; non salva niente */
+function MessageDraftModal({ site, onClose, onApply }: { site?: string; onClose: () => void; onApply: (draft: any) => void }) {
+  const [text, setText] = useState('');
+  const [res, setRes] = useState<any>(null);
+  const a = useAction();
+  return (
+    <Modal width="max-w-2xl" title="Trattamento da messaggio" sub="Incolla il messaggio dell'agronomo: il programma riempie quello che riconosce. Controlla tutto prima di registrare." onClose={onClose}
+      footer={<><Button onClick={onClose}>Annulla</Button>{res ? <Button variant="primary" onClick={() => onApply(res.draft)}>Usa nel modulo</Button> : <Button variant="primary" loading={a.busy} disabled={!text.trim()} onClick={() => a.run(async () => setRes(await api('/phyto/draft-from-message', { body: { text, site_code: site ?? null } })))}>Leggi il messaggio</Button>}</>}>
+      <Field label="Messaggio"><Textarea rows={6} value={text} onChange={(e) => { setText(e.target.value); setRes(null); }} placeholder="es. Domani S3 e S4: Rame 300 g/hl in 350 litri, preventivo per peronospora. Dott. Rossi" /></Field>
+      {res && (
+        <div className="mt-3 space-y-2 text-[13.5px]">
+          <div><b>Riconosciuto:</b> {[res.draft.date && `data ${date(res.draft.date)}`, res.draft.start_time && `ore ${res.draft.start_time}`, res.draft.reason && TREATMENT_REASONS[res.draft.reason as keyof typeof TREATMENT_REASONS], res.draft.adversity_group, res.draft.adversity, res.draft.mix_volume_l && `${res.draft.mix_volume_l} L di miscela`, res.draft.advisor && `indicato da ${res.draft.advisor}`, res.areas.length && `serre ${res.areas.join(', ')}`, res.lots.length && `${res.lots.length} lotti`, ...res.draft.products.map((p: any) => `${p.description}${p.dose_value ? ` ${p.dose_value} ${p.dose_unit}/${p.dose_ref}` : ''}`)].filter(Boolean).join(' · ') || 'niente'}</div>
+          {res.unrecognized.length > 0 && <InfoBox tone="amber">Da completare a mano: {res.unrecognized.join(', ')}.</InfoBox>}
+        </div>
+      )}
+      <ErrorBox>{a.error}</ErrorBox>
+    </Modal>
+  );
+}
+
+/** §3.2: il testo del trattamento per la chat del gruppo, con il rientro */
+function ShareModal({ text, onClose }: { text: string; onClose: () => void }) {
+  const toast = useToast();
+  return (
+    <Modal title="Avvisa la squadra" sub="Manda il trattamento nella chat del gruppo: c'è l'orario di rientro in serra." onClose={onClose}
+      footer={<>
+        <Button onClick={() => navigator.clipboard?.writeText(text).then(() => toast('Testo copiato'))}>Copia</Button>
+        <a className="inline-flex h-10 items-center gap-2 rounded-xl bg-leaf px-4 text-[13.5px] font-semibold text-white hover:opacity-90" href={`https://wa.me/?text=${encodeURIComponent(text)}`} target="_blank" rel="noreferrer"><Share2 size={15} /> WhatsApp</a>
+        <Button variant="ghost" onClick={onClose}>Chiudi</Button>
+      </>}>
+      <pre className="whitespace-pre-wrap rounded-xl bg-paper p-3 font-sans text-[13.5px]">{text}</pre>
+    </Modal>
   );
 }
 
@@ -398,29 +544,36 @@ function Products() {
   const toast = useToast();
   const { data, loading, reload } = useFetch<Product[]>('/phyto/products');
   const [modal, setModal] = useState<any>(null);
+  const [q, setQ] = useState('');
   const w = meta?.warehouses.find((x) => x.code === 'fitosanitari');
+  // QA-R3: si cerca anche per principio attivo
+  const rows = (data ?? []).filter((m) => !q.trim() || `${m.description} ${m.attrs.active_ingredient ?? ''}`.toLowerCase().includes(q.trim().toLowerCase()));
   const sites = meta?.sites.filter((s) => !s.archived) ?? [];
   const done = (msg: string) => { setModal(null); reload(); refreshMeta(); toast(msg); };
   return (
     <>
       <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
         <p className="max-w-2xl text-[13px] text-ink-2">Giacenza per sede. Gli acquisti la aumentano, ogni trattamento la scarica da solo. Tocca un prodotto per lo storico acquisti, i movimenti e la rettifica dopo un conteggio.</p>
-        {w && <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal({ t: 'new' })}>Nuovo prodotto</Button>}
+        <div className="flex flex-wrap items-center gap-2">
+          <Input aria-label="Cerca per nome o principio attivo" placeholder="Nome o principio attivo" value={q} onChange={(e) => setQ(e.target.value)} className="w-56" />
+          {w && <Button variant="primary" icon={<Plus size={16} />} onClick={() => setModal({ t: 'new' })}>Nuovo prodotto</Button>}
+        </div>
       </div>
       <div className="overflow-x-auto rounded-[20px] bg-white shadow-[var(--shadow-card)]">
         {loading && !data ? <Loading /> : !data?.length ? <Empty icon={<SprayCan size={20} />}>Nessun prodotto fitosanitario</Empty> : (
           <table className="w-full text-[13px]">
             <thead><tr><Th>Prodotto</Th><Th>Principio attivo</Th><Th>N. reg.</Th>{sites.map((s) => <Th key={s.code} className="text-right">{s.code}</Th>)}<Th className="text-right">Usato 12 mesi</Th><Th className="text-right">Ultimo prezzo</Th><Th /></tr></thead>
             <tbody>
-              {data.map((m) => (
+              {rows.map((m) => (
                 <tr key={m.id} className={cx('cursor-pointer hover:bg-paper', m.archived && 'opacity-50')} onClick={() => nav(`/quaderno-di-campagna/prodotti/${m.id}`)}>
                   <Td className="min-w-[180px]"><Link to={`/quaderno-di-campagna/prodotti/${m.id}`} onClick={(e) => e.stopPropagation()} className="font-medium hover:underline">{m.description}</Link><div className="text-[11.5px] text-ink-3">{[m.attrs.package, `unità: ${m.unit}`].filter(Boolean).join(' · ')}</div></Td>
                   <Td>{m.attrs.active_ingredient ?? '–'}</Td>
                   <Td className="whitespace-nowrap">{m.attrs.registration_no ?? '–'}{m.catalog && m.catalog.state !== 'ammesso' && <div className="mt-0.5"><CatalogBadge state={m.catalog.state} /></div>}<div className={cx('text-[11.5px]', m.label_uses ? 'text-ink-3' : 'text-amber')}>{m.label_uses ? `etichetta: ${m.label_uses} ${m.label_uses === 1 ? 'uso' : 'usi'}` : 'etichetta da inserire'}</div></Td>
-                  {sites.map((s) => <Td key={s.code} className={cx('text-right num font-medium whitespace-nowrap', (m.stock[s.code] ?? 0) < 0 && 'text-rust')}>{qtyFmt(m.stock[s.code] ?? 0, m.unit)}</Td>)}
-                  <Td className="text-right num whitespace-nowrap">{qtyFmt(m.used_12m, m.unit)}</Td>
+                  {sites.map((s) => <Td key={s.code} className={cx('text-right num font-medium whitespace-nowrap', (m.stock[s.code] ?? 0) < 0 && 'text-rust')}>{qtyFmt(m.stock[s.code] ?? 0, m.unit)}
+                    {m.min_stock?.[s.code] != null && <div className={cx('text-[11px] font-normal', m.reorder?.includes(s.code) ? 'font-semibold text-amber' : 'text-ink-3')}>{m.reorder?.includes(s.code) ? 'da riordinare · ' : ''}min {qtyFmt(m.min_stock[s.code], m.unit)}</div>}</Td>)}
+                  <Td className="text-right num whitespace-nowrap">{qtyFmt(m.used_12m, m.unit)}{m.monthly_use ? <div className="text-[11px] text-ink-3">{qtyFmt(m.monthly_use, m.unit)}/mese</div> : null}{m.derogations?.length ? <div className="mt-0.5"><Badge tone="preavviso">deroga</Badge></div> : null}</Td>
                   <Td className="text-right num">{m.last_purchase ? `${eur3(m.last_price)}/${m.unit}` : '–'}</Td>
-                  <Td className="whitespace-nowrap text-right"><Button size="sm" variant="ghost" icon={<Pencil size={13} />} aria-label={`Modifica ${m.description}`} title="Modifica" onClick={(e) => { e.stopPropagation(); setModal({ t: 'edit', m }); }} /><Button size="sm" icon={<ShoppingCart size={13} />} aria-label={`Registra un acquisto di ${m.description}`} onClick={(e) => { e.stopPropagation(); setModal({ t: 'buy', m }); }}>Acquisto</Button></Td>
+                  <Td className="whitespace-nowrap text-right"><Button size="sm" variant="ghost" icon={<Pencil size={13} />} aria-label={`Modifica ${m.description}`} title="Modifica" onClick={(e) => { e.stopPropagation(); setModal({ t: 'edit', m }); }} /><Button size="sm" variant="ghost" aria-label={`Scorta minima e deroghe di ${m.description}`} onClick={(e) => { e.stopPropagation(); setModal({ t: 'min', m }); }}>Scorte</Button><Button size="sm" icon={<ShoppingCart size={13} />} aria-label={`Registra un acquisto di ${m.description}`} onClick={(e) => { e.stopPropagation(); setModal({ t: 'buy', m }); }}>Acquisto</Button></Td>
                 </tr>
               ))}
             </tbody>
@@ -430,8 +583,43 @@ function Products() {
       <p className="mt-3 text-[12px] text-ink-3">Per un prodotto in commercio parti da <b>Prodotti ammessi</b>: nome, sostanza attiva e n. di registrazione si compilano da soli. Stesso prodotto in una confezione diversa = un altro prodotto (l'unità di misura si sceglie alla creazione). I prodotti con «(demo)» nel nome sono esempi.</p>
       {modal?.t === 'new' && w && <MaterialForm warehouse={w} onClose={() => setModal(null)} onDone={() => done('Prodotto creato')} />}
       {modal?.t === 'edit' && w && <MaterialForm warehouse={w} initial={modal.m} onClose={() => setModal(null)} onDone={() => done('Prodotto salvato')} />}
+      {modal?.t === 'min' && <StockRulesModal m={modal.m} sites={sites} onClose={() => setModal(null)} onDone={() => done('Salvato')} />}
       {modal?.t === 'buy' && <PurchaseModal material={{ ...modal.m, mode: 'registro' }} onClose={() => setModal(null)} onDone={() => done('Acquisto registrato: giacenza aggiornata')} />}
     </>
+  );
+}
+
+/** §6: scorta minima per sede (avviso «da riordinare») e deroghe (QA-R9: art. 53 Reg. 1107/2009, periodo e colture) */
+function StockRulesModal({ m, sites, onClose, onDone }: { m: Product; sites: { code: string }[]; onClose: () => void; onDone: () => void }) {
+  const [min, setMin] = useState<Record<string, string>>(Object.fromEntries(sites.map((s) => [s.code, m.min_stock?.[s.code] != null ? String(m.min_stock[s.code]).replace('.', ',') : ''])));
+  const [der, setDer] = useState({ valid_from: today(), valid_to: '', crops: '', decree: '', notes: '' });
+  const a = useAction();
+  return (
+    <Modal width="max-w-2xl" title={m.description} sub="Scorta minima per sede e deroghe di emergenza" onClose={onClose}
+      footer={<><Button onClick={onClose}>Annulla</Button><Button variant="primary" loading={a.busy} onClick={() => a.run(async () => {
+        for (const s of sites) await api('/phyto/min-stock', { method: 'PUT', body: { material_id: m.id, site_code: s.code, qty: min[s.code] ? min[s.code].replace(',', '.') : null } });
+        if (der.valid_to && der.crops.trim()) await api('/phyto/derogations', { body: { material_id: m.id, ...der } });
+        onDone();
+      })}>Salva</Button></>}>
+      <div className="space-y-5">
+        <div>
+          <div className="mb-2 text-[13px] font-bold">Scorta minima ({m.unit})</div>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">{sites.map((s) => <Field key={s.code} label={s.code} hint={`In giacenza ${qtyFmt(m.stock[s.code] ?? 0, m.unit)}`}><Input inputMode="decimal" value={min[s.code]} onChange={(e) => setMin({ ...min, [s.code]: e.target.value })} placeholder="nessuna" /></Field>)}</div>
+          {m.monthly_use ? <p className="mt-1 text-[12px] text-ink-3">Consumo medio: {qtyFmt(m.monthly_use, m.unit)} al mese.</p> : null}
+        </div>
+        <div>
+          <div className="mb-2 text-[13px] font-bold">Deroghe</div>
+          {m.derogations?.length ? <ul className="mb-3 space-y-1 text-[13px]">{m.derogations.map((d: any) => <li key={d.id}>{date(d.valid_from)} – {date(d.valid_to)} · {d.crops}{d.decree ? ` · ${d.decree}` : ''}</li>)}</ul> : <p className="mb-2 text-[12.5px] text-ink-3">Nessuna deroga attiva.</p>}
+          <div className="grid grid-cols-2 gap-3">
+            <Field label="Dal"><Input type="date" value={der.valid_from} onChange={(e) => setDer({ ...der, valid_from: e.target.value })} /></Field>
+            <Field label="Al"><Input type="date" value={der.valid_to} onChange={(e) => setDer({ ...der, valid_to: e.target.value })} /></Field>
+            <Field label="Colture ammesse" className="col-span-2" hint="Separate da virgola"><Input value={der.crops} onChange={(e) => setDer({ ...der, crops: e.target.value })} /></Field>
+            <Field label="Decreto" className="col-span-2"><Input value={der.decree} onChange={(e) => setDer({ ...der, decree: e.target.value })} placeholder="es. Decreto dirigenziale del…" /></Field>
+          </div>
+        </div>
+        <ErrorBox>{a.error}</ErrorBox>
+      </div>
+    </Modal>
   );
 }
 

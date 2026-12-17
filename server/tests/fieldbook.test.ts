@@ -30,7 +30,7 @@ const userWith = (perms: Permission[], name: string) => {
 const receive = (area = 'S3', date = ago(60), article = 'V09-FICBEN', site = 'IT-001') =>
   ops.receivePurchase(db, admin, { date, site_code: site, supplier: 'F', document: 'D', rows: [{ article_code: article, qty: 500, unit_price: 1, allocations: [{ location_id: loc(area, site), qty: 500 }] }] }).lots[0];
 const product = () => {
-  const id = saveMaterial(db, admin, { warehouse_code: 'fitosanitari', description: 'Prodotto A', registration_no: '12345', unit: 'L' }) as number;
+  const id = saveMaterial(db, admin, { warehouse_code: 'fitosanitari', description: 'Prodotto A', active_ingredient: 'rame', registration_no: '12345', unit: 'L' }) as number;
   addPurchase(db, admin, { date: ago(90), material_id: id, qty: 10, unit_price: 20, site_code: 'IT-001' });
   return id;
 };
@@ -184,8 +184,8 @@ describe('Attività', () => {
     const a = receive('S3', ago(20));
     receive('S3', ago(2));
     const before = all(db, 'SELECT * FROM movements').length;
-    const r = registerEvent(db, admin, { kind: 'concimazione', date: ago(10), location_ids: [loc('S3')], products: [{ material_id: fert(), qty: '2,5', unit: 'kg' }], method: 'Fertirrigazione', water: 500, advisor: 'Dott. Esempio' });
-    expect(r.event).toMatchObject({ places: 'S3', site_code: 'IT-001', details: 'Concime B (20-20-20) 2,5 kg · in 500 L d\'acqua · fertirrigazione', missing: [] });
+    const r = registerEvent(db, admin, { kind: 'concimazione', date: ago(10), location_ids: [loc('S3')], products: [{ material_id: fert(), qty: '2,5', unit: 'kg' }], method: 'A mano sul vaso', water: 500, advisor: 'Dott. Esempio' });
+    expect(r.event).toMatchObject({ places: 'S3', site_code: 'IT-001', details: 'Concime B (20-20-20) 2,5 kg · in 500 L d\'acqua · a mano sul vaso', missing: [] });
     expect(r.event.lots.map((l: any) => l.lot_id)).toEqual([a.id]);
     expect(lotEvents(db, a.id)).toHaveLength(1);
     expect(all(db, 'SELECT * FROM movements').length).toBe(before);

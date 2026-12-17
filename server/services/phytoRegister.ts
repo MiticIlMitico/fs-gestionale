@@ -95,9 +95,13 @@ const columns = (d: Data): [string, number, Kind, (t: any, l: any, p: any) => an
   ['Unità dose', 9, 'txt', (_t, _l, p) => p.rate?.unit],
   ['Dose per m²', 10, 'num', (_t, _l, p) => p.rate_sqm?.value],
   ['Unità dose per m²', 9, 'txt', (_t, _l, p) => p.rate_sqm?.unit],
-  ['Avversità o motivo', 28, 'txt', (t) => t.target],
+  ['Motivo', 11, 'txt', (t) => t.reason_label],
+  ['Avversità', 28, 'txt', (t) => t.adversity_label],
+  ['Volume miscela (L)', 10, 'num', (t) => t.mix_volume_l],
+  ['Distribuzione', 16, 'txt', (t) => t.distribution],
   ['Carenza (giorni)', 9, 'num', (t) => t.preharvest_days],
   ['Rientro (ore)', 9, 'num', (t) => t.reentry_hours],
+  ['Serra chiusa fino a', 14, 'txt', (t) => (t.reentry_until ? `${csvDate(t.reentry_until.slice(0, 10))} ${t.reentry_until.slice(11, 16)}` : null)],
   ['Operatore', 20, 'txt', (t) => t.operator],
   ['N. patentino', 14, 'txt', (t) => t.operator_license],
   ['Scadenza patentino', 12, 'day', (t) => t.operator_license_expires],
@@ -116,22 +120,29 @@ const detail = (d: Data, cols: ReturnType<typeof columns>) => d.rows.flatMap((t)
 const lotsLabel = (lots: any[]) => lots.map((l) => `${l.code} (${l.botanical_name})`).join('; ');
 const eventColumns = (kind: string, reversed: boolean): [string, number, Kind, (e: any) => any][] => [
   ['N.', 8, 'int', (e) => e.id], ['Data', 12, 'day', (e) => e.date], ['Ora', 8, 'txt', (e) => e.start_time], ['Sede', 10, 'txt', (e) => e.site_code], ['Serre o terrazze', 16, 'txt', (e) => e.places],
-  ...((kind === 'concimazione'
+  ...((kind === 'fertirrigazione'
+    ? [['Concimi e quantità', 40, 'txt', (e) => e.products.map((p: any) => `${p.name}${p.npk ? ` (${p.npk})` : ''} ${it(p.qty)} ${p.unit}`).join('; ')], ['Acqua (L)', 10, 'num', (e) => e.data.water],
+      ['Concentrazione (g/L)', 11, 'num', (e) => e.data.concentration ?? null], ['EC', 7, 'num', (e) => e.data.ec], ['pH', 7, 'num', (e) => e.data.ph], ['Modalità', 18, 'txt', (e) => e.data.method], ['Durata (minuti)', 10, 'num', (e) => e.data.minutes]]
+    : kind === 'concimazione'
     ? [['Concimi e quantità', 40, 'txt', (e) => e.products.map((p: any) => `${p.name}${p.npk ? ` (${p.npk})` : ''} ${it(p.qty)} ${p.unit}`).join('; ')], ['Modalità', 22, 'txt', (e) => e.data.method], ['Acqua (L)', 10, 'num', (e) => e.data.water]]
     : kind === 'irrigazione'
-      ? [['Volume d\'acqua', 11, 'num', (e) => e.data.volume], ['Unità', 7, 'txt', (e) => e.data.volume_unit], ['Durata (minuti)', 10, 'num', (e) => e.data.minutes], ['Sistema', 18, 'txt', (e) => e.data.method], ['Provenienza dell\'acqua', 20, 'txt', (e) => e.data.source]]
+      ? [['Volume d\'acqua', 11, 'num', (e) => e.data.volume], ['Unità', 7, 'txt', (e) => e.data.volume_unit], ['Durata (minuti)', 10, 'num', (e) => e.data.minutes], ['Sistema', 18, 'txt', (e) => e.data.method], ['Provenienza dell\'acqua', 20, 'txt', (e) => e.data.source],
+        ['Scopo', 12, 'txt', (e) => (e.data.purpose === 'lavaggio' ? 'Lavaggio dei sali' : 'Normale')], ['Acqua del lavaggio', 14, 'txt', (e) => (e.data.purpose === 'lavaggio' ? (e.data.acid ? 'Acidificata' : 'Pulita') : null)],
+        ['Acido', 22, 'txt', (e) => (e.data.acid_product ? `${e.data.acid_product}${e.data.acid_qty ? ` ${it(e.data.acid_qty)} ${e.data.acid_unit ?? ''}` : ''}` : null)]]
       : [['Operazione', 28, 'txt', (e) => e.data.job]]) as [string, number, Kind, (e: any) => any][]),
   ['Lotti presenti', 50, 'txt', (e) => lotsLabel(e.lots)], ['Operatore', 20, 'txt', (e) => e.operator], ['Indicato da', 18, 'txt', (e) => e.advisor], ['Note', 30, 'txt', (e) => e.notes],
   ...(reversed ? ([['Stato', 11, 'txt', (e) => e.status], ['Motivo dello storno', 28, 'txt', (e) => e.reversed_reason]] as [string, number, Kind, (e: any) => any][]) : []),
 ];
-const EVENT_SHEETS = [['concimazione', 'Concimazioni'], ['irrigazione', 'Irrigazioni'], ['operazione', 'Operazioni']] as const;
+const EVENT_SHEETS = [['fertirrigazione', 'Fertirrigazioni'], ['concimazione', 'Concimazioni'], ['irrigazione', 'Irrigazioni'], ['operazione', 'Operazioni']] as const;
 /** Operazioni scritte a mano più rinvasi e talee, che arrivano dal magazzino, in ordine di data */
 function eventRows(d: Data, kind: string): any[] {
-  const own: any[] = d.events.filter((e) => e.kind === kind);
+  // QA-R5: una concimazione vecchia con modalità «Fertirrigazione» resta tale nei dati e si mostra tra le fertirrigazioni
+  const own: any[] = d.events.filter((e) => shownKind(e) === kind);
   if (kind !== 'operazione') return own;
   const stock = d.jobs.map((j) => ({ id: null, date: j.date, site_code: j.site_code, places: j.areas, data: { job: j.job }, details: j.job, lots: [{ code: j.lot_code, botanical_name: j.botanical_name, pcs: j.pcs }], operator: j.operator, status: 'eseguito', notes: `${pcs(j.pcs)} piante, dal magazzino` }));
   return [...own, ...stock].sort((a, b) => a.date.localeCompare(b.date));
 }
+const shownKind = (e: { kind: string; data: Record<string, any> }) => (e.kind === 'concimazione' && e.data.method === 'Fertirrigazione' ? 'fertirrigazione' : e.kind);
 const companyLine = (c: Data['company']) => [c.name, c.cuaa && `CUAA ${c.cuaa}`, c.address].filter(Boolean).join(' · ');
 
 /** CSV per Excel in italiano: stesse righe e colonne del foglio «Trattamenti» */
@@ -151,7 +162,7 @@ export function registerJson(db: DB, user: User, q: RegisterQuery) {
     periodo: { dal: d.from, al: d.to },
     filtri: { sede: d.site?.code ?? null, serra: d.area ? `${d.area.site_code}-${d.area.code}` : null, coltura: d.variety?.botanical_name ?? null, stornati_inclusi: d.reversed },
     trattamenti: d.rows.map((t) => ({
-      id: t.id, stato: t.status, data: t.date, ora_inizio: t.start_time ?? null, registrato_il: t.recorded_at, sede: t.site_code, avversita: t.target, oggetto: t.subject, fase_bbch: t.growth_stage ?? null,
+      id: t.id, stato: t.status, data: t.date, ora_inizio: t.start_time ?? null, registrato_il: t.recorded_at, sede: t.site_code, avversita: t.target, motivo: t.reason ?? null, gruppo_avversita: t.adversity_group ?? null, avversita_specifica: t.adversity ?? null, volume_miscela_l: t.mix_volume_l ?? null, distribuzione: t.distribution ?? null, rientro_fino_a: t.reentry_until ?? null, oggetto: t.subject, fase_bbch: t.growth_stage ?? null,
       trattato: t.treated_amount != null ? { valore: t.treated_amount, unita: t.treated_unit } : null,
       luoghi: t.areas.map((a: any) => ({ codice: `${t.site_code}-${a.code}`, tipo: a.type, superficie_trattata_m2: a.sqm ?? null, riferimento_catastale: a.cadastral_ref ?? null, riferimento_pcg: a.pcg_ref ?? null })),
       colture: subjectsOf(t).map((l: any) => ({ lotto: l.code, articolo: l.article_code, nome_botanico: l.botanical_name, codice_eppo: l.eppo_code ?? null, piante: l.pcs, luoghi: l.areas ?? null })),
@@ -284,7 +295,7 @@ export async function registerPdf(db: DB, user: User, q: RegisterQuery) {
   if (d.rows.length) table(
     [
       { label: 'Data e ora', w: 52 }, { label: 'Sede e serra', w: 52 }, { label: 'Lotti e coltura', w: 150 }, { label: 'Prodotti, quantità e dose', w: 205 },
-      { label: 'Trattato', w: 56, right: true }, { label: 'Avversità o motivo', w: 96 }, { label: 'Operatore', w: 70 }, { label: 'Carenza e note', w: 92 },
+      { label: 'Trattato', w: 56, right: true }, { label: 'Motivo e avversità', w: 96 }, { label: 'Operatore', w: 70 }, { label: 'Carenza e note', w: 92 },
     ],
     d.rows.map((t) => ({
       muted: t.status === 'stornato',
@@ -298,7 +309,7 @@ export async function registerPdf(db: DB, user: User, q: RegisterQuery) {
           [`${it(p.qty)} ${p.unit}`, p.rate && `${it(p.rate.value)} ${p.rate.unit}${p.rate_sqm ? ` (${it(p.rate_sqm.value)} ${p.rate_sqm.unit})` : ''}`, p.dose && `dose ${p.dose}`].filter(Boolean).join(' · '),
         ].join('\n')).join('\n'),
         t.treated_amount != null ? [`${it(t.treated_amount)} ${t.treated_unit}`, ...(t.areas.length > 1 ? t.areas.filter((a: any) => a.sqm != null).map(areaLabel) : [])].join('\n') : '–',
-        t.target,
+        [t.reason_label, t.adversity_label].filter(Boolean).join('\n'),
         [t.operator, t.operator_license && `pat. ${t.operator_license}`, t.operator_license_expires && `scad. ${csvDate(t.operator_license_expires)}`, t.advisor && `indicato da ${t.advisor}`].filter(Boolean).join('\n'),
         [t.preharvest_days != null && `Carenza ${t.preharvest_days} ${t.preharvest_days === 1 ? 'giorno' : 'giorni'}`, t.reentry_hours != null && `Rientro dopo ${it(t.reentry_hours)} ore`, t.notes, t.reversed_reason && `Motivo storno: ${t.reversed_reason}`, t.alerts.length && `Segnalato: ${t.alerts.join('; ')}`, t.missing.length && `Manca: ${t.missing.join(', ')}`].filter(Boolean).join('\n'),
       ],

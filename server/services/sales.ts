@@ -4,6 +4,7 @@ import { User, requirePerm, fail } from '../domain/permissions.js';
 import { costOut } from '../domain/costs.js';
 import { saleLineMismatch, invoiceLinkProblem, docLabel, LinkDoc } from '../domain/sales.js';
 import { toCsv, csvDate } from '../domain/csv.js';
+import { resolveCustomer } from './customers.js';
 import {
   getLot, stockOf, stockAt, costOf, reservedOf, ensureOperable, refreshClosedMany, createOp, addMove, addCost,
   checkDate, posInt, nowIso, locationCode, getLocation, stockByLocation, logChange,
@@ -39,7 +40,7 @@ export interface SaleLine {
 export function issueSale(
   db: DB,
   user: User,
-  inp: { doc_type: 'DDT' | 'Fattura'; number: string; date: string; customer: string; lines: SaleLine[]; ddt_ids?: number[] },
+  inp: { doc_type: 'DDT' | 'Fattura'; number: string; date: string; customer: string; party_id?: number | null; lines: SaleLine[]; ddt_ids?: number[] },
 ) {
   requirePerm(user, 'vendite');
   const date = checkDate(inp.date);
@@ -47,9 +48,11 @@ export function issueSale(
   if (!inp.customer?.trim()) fail('Cliente obbligatorio');
   if (!inp.lines?.length) fail('Inserire almeno una riga');
   return tx(db, () => {
+    // Clienti §5.1: la controparte punta alla scheda; il nome resta come scritto sul documento (CL-R4)
+    const party = resolveCustomer(db, user, { party_id: inp.party_id, customer: inp.customer });
     const docId = insert(db, 'sales_docs', {
       doc_type: inp.doc_type === 'Fattura' ? 'Fattura' : 'DDT', number: inp.number.trim(), date, customer: inp.customer.trim(),
-      status: 'emesso', created_by: user.id, created_at: nowIso(),
+      status: 'emesso', created_by: user.id, created_at: nowIso(), party_id: party.id,
     });
     // In carenza si avvisa e resta scritto nell'operazione, ma non si blocca: per le piante in vaso va confermato se il limite vale
     const waiting = [...new Set(inp.lines.flatMap((l) => (l.allocations ?? []).filter((a) => Number(a.qty) > 0).map((a) => Number(a.lot_id))))]
@@ -81,8 +84,8 @@ export function issueSale(
         // Se il lotto aveva una prenotazione di quel cliente, si chiude
         run(
           db,
-          "UPDATE reservations SET status = 'evasa', closed_op_id = ? WHERE lot_id = ? AND status = 'attiva' AND lower(trim(customer)) = lower(trim(?))",
-          opId, lot.id, inp.customer,
+          "UPDATE reservations SET status = 'evasa', closed_op_id = ? WHERE lot_id = ? AND status = 'attiva' AND (lower(trim(customer)) = lower(trim(?)) OR (party_id IS NOT NULL AND party_id = ?))",
+          opId, lot.id, inp.customer, party.id,
         );
         lotsTouched.add(lot.id);
       }

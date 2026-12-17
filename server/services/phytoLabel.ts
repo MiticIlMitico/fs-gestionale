@@ -98,6 +98,15 @@ export interface EvaluateIn {
   given_preharvest?: number | null;
 }
 
+/** Deroga valida quel giorno per tutte le colture trattate (nome botanico, genere o codice della varietà) */
+function derogationFor(db: DB, materialId: number, date: string, crops: { code: string; name: string }[]) {
+  if (!crops.length) return null;
+  return all(db, 'SELECT * FROM phyto_derogations WHERE material_id = ? AND archived = 0 AND valid_from <= ? AND valid_to >= ?', materialId, date, date).find((d) => {
+    const list = String(d.crops).split(/[,;]/).map((x: string) => x.trim().toLowerCase()).filter(Boolean);
+    return crops.every((c) => list.some((x: string) => x === c.code.toLowerCase() || x === String(c.name ?? '').toLowerCase() || String(c.name ?? '').toLowerCase().startsWith(`${x} `)));
+  }) ?? null;
+}
+
 /** Tutto quello che si può controllare prima di salvare: elenco del Ministero ed etichetta. Non scrive niente. */
 export function evaluate(db: DB, inp: EvaluateIn) {
   const crops = inp.variety_code
@@ -109,7 +118,12 @@ export function evaluate(db: DB, inp: EvaluateIn) {
   const longest = (a: number | null, b: number | null) => (a == null ? b : b == null ? a : Math.max(a, b));
   for (const p of inp.products) {
     const cat = catalogInfo(db, p.attrs.registration_no, inp.date);
-    if (cat && cat.state !== 'ammesso') out.blocking.push(`«${p.description}» il ${inp.date.split('-').reverse().join('/')} risulta ${cat.state}`);
+    if (cat && cat.state !== 'ammesso') {
+      // QA-R9: un prodotto revocato o scaduto con una deroga valida per quella coltura e quel giorno avvisa e non blocca
+      const der = derogationFor(db, p.material_id, inp.date, crops as any);
+      if (der) out.warnings.push(`«${p.description}» il ${inp.date.split('-').reverse().join('/')} risulta ${cat.state}, ma è autorizzato in deroga dal ${der.valid_from.split('-').reverse().join('/')} al ${der.valid_to.split('-').reverse().join('/')} per ${der.crops}${der.decree ? ` (${der.decree})` : ''}`);
+      else out.blocking.push(`«${p.description}» il ${inp.date.split('-').reverse().join('/')} risulta ${cat.state}`);
+    }
     const uses = labelUses(db, p.material_id);
     const history = !uses.length ? [] : inp.lot_ids.map((id) => {
       const chain = lineage(db, id);

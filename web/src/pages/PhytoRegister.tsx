@@ -181,6 +181,8 @@ export function ExportModal({ onClose }: { onClose: () => void }) {
     { label: 'Ultimi 30 giorni', from: new Date(Date.parse(t) - 29 * 864e5).toISOString().slice(0, 10), to: t },
     { label: 'Quest\'anno', from: `${year}-01-01`, to: t },
     { label: 'Anno scorso', from: `${year - 1}-01-01`, to: `${year - 1}-12-31` },
+    // QA-R7: il registro si conserva 3 anni; l'export copre l'intero periodo
+    { label: 'Ultimi 3 anni', from: `${year - 3}-${t.slice(5)}`, to: t },
   ];
   const areas = (meta?.locations ?? []).filter((l) => l.level === 'area' && (!f.site || l.site_code === f.site)).sort((a, b) => a.site_code.localeCompare(b.site_code) || a.code.localeCompare(b.code, 'it', { numeric: true }));
   const bad = !f.from || !f.to ? 'Scegli le due date' : f.from > f.to ? 'La data iniziale è dopo quella finale' : null;

@@ -20,6 +20,7 @@ import * as phytoMaster from './services/phytoMaster.js';
 import { suggestEppo } from './domain/phytoRegister.js';
 import { SCRAP_REASONS } from './services/ops.js';
 import { mountFleetDdt } from './routesFleetDdt.js';
+import { mountBusiness } from './routesBusiness.js';
 
 type Req = Request & { user: User; token: string };
 type H = (req: Req, res: Response) => any;
@@ -240,6 +241,7 @@ export function createApp(db: DB, opts: { uploadsDir: string; staticDir?: string
     return { url: `/uploads/${name}` };
   }));
 
+  mountBusiness(r, db, wrap, opts.uploadsDir);
   mountFleetDdt(r, db, wrap, opts.uploadsDir);
 
   app.use('/api', r);

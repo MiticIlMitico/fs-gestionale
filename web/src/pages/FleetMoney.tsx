@@ -16,12 +16,14 @@ const lateMsg = (late: string[]) => `Attenzione: competenza in un trimestre già
 
 // ====================================================================== Spese (§7)
 
-export function FleetExpenses() {
+/** Spese dei mezzi; con `general` è l'archivio unico delle fatture ricevute (Commercialista §4.2), con le categorie generali */
+export function FleetExpenses({ general = false }: { general?: boolean }) {
   const { can } = useAuth();
   const toast = useToast();
   const fm = useFleetMeta();
   const y = today().slice(0, 4);
-  const [flt, setFlt] = useState({ from: `${y}-01-01`, to: '', state: '', q: '' });
+  const [flt, setFlt] = useState({ from: `${y}-01-01`, to: '', state: '', q: '', category_id: '', accounting: '' });
+  const [importCat, setImportCat] = useState('');
   const list = useFetch<any[]>('/fleet/expenses', flt);
   const [open, setOpen] = useState<number | null>(null);
   const [manual, setManual] = useState(false);
@@ -32,7 +34,7 @@ export function FleetExpenses() {
   const importFiles = (files: FileList | null) => imp.run(async () => {
     if (!files?.length) return;
     const payload = await Promise.all([...files].map(async (f) => ({ name: f.name, data_url: await readDataUrl(f) })));
-    const r = await api<any[]>('/fleet/expenses/import', { body: { files: payload } });
+    const r = await api<any[]>('/fleet/expenses/import', { body: { files: payload, category_id: importCat || null } });
     setResults(r);
     list.reload();
     if (fileRef.current) fileRef.current.value = '';
@@ -40,8 +42,10 @@ export function FleetExpenses() {
   const todo = (list.data ?? []).filter((d) => !d.balanced).length;
   return (
     <Page>
-      <PageHeader icon={<Receipt size={21} />} title="Spese dei mezzi" sub="Fatture, ricevute e avvisi. Ogni riga va a un mezzo, si divide su più mezzi o si segna «non parco macchine»: il documento è quadrato quando la somma torna."
+      <PageHeader icon={<Receipt size={21} />} title={general ? 'Fatture ricevute' : 'Spese dei mezzi'}
+        sub={general ? 'Tutte le fatture dei fornitori in un archivio solo: XML o PDF, con la categoria. Quelle dei mezzi si assegnano anche ai mezzi; il commercialista le scarica dalla sua pagina.' : 'Fatture, ricevute e avvisi. Ogni riga va a un mezzo, si divide su più mezzi o si segna «non parco macchine»: il documento è quadrato quando la somma torna.'}
         actions={can('spese_documenti') && <>
+          {general && <Select aria-label="Categoria delle fatture da importare" value={importCat} onChange={(e) => setImportCat(e.target.value)} className="w-56"><option value="">Categoria: mezzi / da decidere</option>{fm.data?.general_categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select>}
           {can('spese_senza_documento') && <Button onClick={() => setFree(true)}>Spesa senza documento</Button>}
           <Button icon={<Plus size={16} />} onClick={() => setManual(true)}>Documento a mano</Button>
           <input ref={fileRef} type="file" multiple accept=".xml,.p7m,.zip" className="sr-only" onChange={(e) => importFiles(e.target.files)} />
@@ -52,7 +56,7 @@ export function FleetExpenses() {
           <li>Se il testo di una riga contiene la targa di un mezzo, il software lo propone: controlla e conferma (PM-R18).</li>
           <li>«Da completare» mostra i documenti con righe ancora da assegnare.</li>
         </ul>} />
-      <FleetNav />
+      {!general && <FleetNav />}
       <ErrorBox>{imp.error}</ErrorBox>
       <Card pad={false}>
         <div className="flex flex-wrap items-end gap-3 border-b border-line p-4 sm:px-6">
@@ -60,10 +64,12 @@ export function FleetExpenses() {
           <Field label="Dal"><Input type="date" value={flt.from} onChange={(e) => setFlt({ ...flt, from: e.target.value })} /></Field>
           <Field label="Al"><Input type="date" value={flt.to} onChange={(e) => setFlt({ ...flt, to: e.target.value })} /></Field>
           <Field label="Stato"><Select value={flt.state} onChange={(e) => setFlt({ ...flt, state: e.target.value })}><option value="">Tutti</option><option value="da_completare">Da completare{todo ? ` (${todo})` : ''}</option><option value="quadrati">Quadrati</option></Select></Field>
+          {general && <Field label="Categoria"><Select value={flt.category_id} onChange={(e) => setFlt({ ...flt, category_id: e.target.value })}><option value="">Tutte</option>{fm.data?.general_categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>}
+          {general && <Field label="Contabilità"><Select value={flt.accounting} onChange={(e) => setFlt({ ...flt, accounting: e.target.value })}><option value="">Tutte</option><option value="da_registrare">Da registrare</option><option value="registrata">Registrate</option></Select></Field>}
         </div>
         {list.loading && !list.data ? <Loading /> : list.error ? <div className="p-6"><ErrorBox>{list.error}</ErrorBox></div> : !list.data?.length ? <Empty icon={<Receipt size={22} />}>Nessun documento.</Empty> : (
           <div className="overflow-x-auto"><table className="w-full text-[13.5px]">
-            <thead><tr><Th>Data</Th><Th>Fornitore</Th><Th>Documento</Th><Th className="text-right">Imponibile</Th><Th className="text-right">Totale</Th><Th>Righe</Th><Th>Stato</Th></tr></thead>
+            <thead><tr><Th>Data</Th><Th>Fornitore</Th><Th>Documento</Th><Th className="text-right">Imponibile</Th><Th className="text-right">Totale</Th><Th>Righe</Th><Th>Stato</Th>{general && <Th>Categoria</Th>}</tr></thead>
             <tbody>{list.data.map((d) => (
               <tr key={d.id} className="cursor-pointer hover:bg-paper/60" onClick={() => setOpen(d.id)}>
                 <Td>{date(d.date)}</Td>
@@ -73,6 +79,7 @@ export function FleetExpenses() {
                 <Td className="num text-right">{eur(d.doc_type === 'nota_credito' ? -d.total : d.total)}</Td>
                 <Td>{n(d.lines)}{d.proposed > 0 && <span className="text-[12px] text-ink-3"> · {d.proposed} proposte</span>}</Td>
                 <Td>{d.balanced ? <Badge tone="completo">quadrato</Badge> : <Badge tone="preavviso">{d.to_assign} da assegnare</Badge>}</Td>
+                {general && <Td>{d.category_name ?? <span className="text-ink-3">–</span>}{d.accounting_status === 'registrata' && <div className="text-[12px] text-leaf-2">registrata</div>}</Td>}
               </tr>
             ))}</tbody>
           </table></div>
@@ -131,6 +138,12 @@ function ExpenseDoc({ id, meta, onClose, onChange }: { id: number; meta: FleetMe
         <span className="text-ink-3">Assegnato {eur(data.counted)} di {eur(data.taxable)}</span>
         {data.xml_url && <a className="font-semibold text-leaf-2 hover:underline" href={data.xml_url} target="_blank" rel="noreferrer">File XML</a>}
         {data.pdf_url && <a className="font-semibold text-leaf-2 hover:underline" href={data.pdf_url} target="_blank" rel="noreferrer">PDF</a>}
+        {meta.general_categories && can('spese_documenti') && (
+          <Select aria-label="Categoria nell'archivio" value={data.category_id ?? ''} className="w-60" onChange={(e) => a.run(async () => { await api(`/fleet/expenses/${id}/category`, { method: 'PUT', body: { category_id: e.target.value ? Number(e.target.value) : null } }); reload(); onChange(); })}>
+            <option value="">Categoria: mezzi / da decidere</option>{meta.general_categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+          </Select>
+        )}
+        <span className="text-ink-3">Contabilità: {data.accounting_status === 'registrata' ? 'registrata' : 'da registrare'}</span>
         {data.doc_type === 'nota_credito' && <InfoBox>Nota di credito: le righe diventano spese negative sui mezzi.</InfoBox>}
       </div>
       <div className="overflow-x-auto rounded-2xl ring-1 ring-line"><table className="w-full text-[13.5px]">
@@ -185,14 +198,14 @@ function ExpenseDoc({ id, meta, onClose, onChange }: { id: number; meta: FleetMe
 }
 
 function ManualDoc({ meta, onClose, onSaved }: { meta: FleetMeta; onClose: () => void; onSaved: (id: number) => void }) {
-  const [f, setF] = useState({ supplier_name: '', supplier_vat: '', doc_type: 'ricevuta', number: '', date: today(), vat: '', payment_due: '', notes: '' });
+  const [f, setF] = useState({ supplier_name: '', supplier_vat: '', doc_type: 'ricevuta', number: '', date: today(), vat: '', payment_due: '', notes: '', category_id: '' });
   const [lines, setLines] = useState([{ description: '', amount: '' }]);
   const [pdf, setPdf] = useState<Uploaded | null>(null);
   const a = useAction();
   const taxable = lines.reduce((s, l) => s + (Number(l.amount) || 0), 0);
   return (
-    <Modal title="Documento a mano" sub="Ricevute, avvisi del bollo, quietanze, fatture cartacee." width="max-w-2xl" onClose={onClose}
-      footer={<><Button onClick={onClose}>Annulla</Button><Button variant="primary" loading={a.busy} onClick={() => a.run(async () => { const r = await api<{ id: number }>('/fleet/expenses', { body: { ...f, taxable, pdf_url: pdf?.url ?? null, payment_due: f.payment_due || null, lines: lines.filter((l) => l.description || l.amount).map((l) => ({ description: l.description, amount: Number(l.amount) })) } }); onSaved(r.id); })}>Salva e assegna</Button></>}>
+    <Modal title="Documento a mano" sub="Ricevute, avvisi del bollo, quietanze, fatture cartacee (con il PDF)." width="max-w-2xl" onClose={onClose}
+      footer={<><Button onClick={onClose}>Annulla</Button><Button variant="primary" loading={a.busy} onClick={() => a.run(async () => { const r = await api<{ id: number }>('/fleet/expenses', { body: { ...f, taxable, category_id: f.category_id ? Number(f.category_id) : null, pdf_url: pdf?.url ?? null, payment_due: f.payment_due || null, lines: lines.filter((l) => l.description || l.amount).map((l) => ({ description: l.description, amount: Number(l.amount) })) } }); onSaved(r.id); })}>Salva e assegna</Button></>}>
       <div className="grid gap-4 sm:grid-cols-3">
         <Field label="Fornitore" required className="sm:col-span-2"><Input value={f.supplier_name} onChange={(e) => setF({ ...f, supplier_name: e.target.value })} /></Field>
         <Field label="Partita IVA"><Input value={f.supplier_vat} onChange={(e) => setF({ ...f, supplier_vat: e.target.value })} /></Field>
@@ -202,6 +215,7 @@ function ManualDoc({ meta, onClose, onSaved }: { meta: FleetMeta; onClose: () =>
         <Field label="IVA (€)"><Input type="number" value={f.vat} onChange={(e) => setF({ ...f, vat: e.target.value })} /></Field>
         <Field label="Scadenza pagamento"><Input type="date" value={f.payment_due} onChange={(e) => setF({ ...f, payment_due: e.target.value })} /></Field>
         <Field label="File"><FilePick value={pdf} onChange={setPdf} label="Allega" /></Field>
+        <Field label="Categoria" hint="Lascia vuoto per le spese dei mezzi" className="sm:col-span-2"><Select value={f.category_id} onChange={(e) => setF({ ...f, category_id: e.target.value })}><option value="">Mezzi / da decidere</option>{meta.general_categories?.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}</Select></Field>
       </div>
       <div className="mt-4 space-y-2">
         <div className="text-[12.5px] font-semibold text-ink-2">Righe (imponibile {eur(taxable)})</div>

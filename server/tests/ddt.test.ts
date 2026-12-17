@@ -233,7 +233,7 @@ describe('Fascicoli e regole per paese (§3, §4)', () => {
     sh.departShipment(db, admin, s.id, { date: '2027-03-10' });
     ddt.invoiceDdt(db, admin, s.ddt_id, { invoice_number: 'F-IC-4', invoice_date: '2027-03-31' }); // fattura intracomunitaria dai DDT
     for (const code of ['cmr', 'fattura_vettore', 'intrastat']) sh.receiveDoc(db, admin, docOf(s.id, code).id, { date: '2027-04-05' });
-    expect(all(db, "SELECT 1 FROM shipment_docs WHERE shipment_id = ? AND status = 'mancante'", s.id)).toHaveLength(0);
+    expect(all(db, "SELECT 1 FROM shipment_docs WHERE shipment_id = ? AND status = 'mancante' AND mandatory = 1", s.id)).toHaveLength(0); // resta solo la prova del pagamento, facoltativa
     expect(one(db, 'SELECT status FROM shipments WHERE id = ?', s.id).status).toBe('in_viaggio');
     expect(sh.arriveShipment(db, admin, s.id, { date: '2027-03-12' }).status).toBe('completo');
   });
